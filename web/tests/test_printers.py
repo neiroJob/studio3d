@@ -1020,6 +1020,86 @@ def test_snapshot_placeholder_when_camera_unreachable(client):
 
 
 @pytest.mark.django_db
+def test_bambu_snapshot_shares_one_fetch_and_keeps_last_frame(client, monkeypatch):
+    from printers.drivers.bambu import BambuClient
+    from printers.drivers.base import DriverError
+
+    cache.clear()
+    make_user("anna", ROLE_MANAGER)
+    p = make_printer(profile_id="bambu_a1", host="10.0.0.9", port=8883, api_key="12345678")
+    login(client, "anna")
+    url = reverse("printer_snapshot", args=[p.pk])
+    calls = []
+
+    def frame(self, timeout=5):
+        calls.append(timeout)
+        return b"\xff\xd8frame\xff\xd9"
+
+    monkeypatch.setattr(BambuClient, "snapshot", frame)
+    assert client.get(url).content == b"\xff\xd8frame\xff\xd9"
+    assert client.get(url).content == b"\xff\xd8frame\xff\xd9"
+    assert len(calls) == 1  # второй запрос — из общего кеша, к принтеру не ходили
+
+    # Кадр устарел, а принтер не ответил: показываем прошлый кадр, а не «Камера недоступна».
+    cache.delete(f"printer:snapshot:{p.pk}")
+
+    def broken(self, timeout=5):
+        raise DriverError("нет")
+
+    monkeypatch.setattr(BambuClient, "snapshot", broken)
+    resp = client.get(url)
+    assert resp["Content-Type"] == "image/jpeg" and resp.content == b"\xff\xd8frame\xff\xd9"
+
+    # Другой запрос уже получает кадр с принтера: ждать не нужно, отдаём прошлый и не открываем второе соединение.
+    cache.delete(f"printer:snapshot:{p.pk}")
+    cache.set(f"printer:snapshot:lock:{p.pk}", 1, timeout=30)
+    monkeypatch.setattr(BambuClient, "snapshot", frame)
+    before = len(calls)
+    assert client.get(url).content == b"\xff\xd8frame\xff\xd9"
+    assert len(calls) == before
+
+
+@pytest.mark.django_db
+def test_bambu_thumbnail_is_downloaded_once(client, monkeypatch):
+    from printers.drivers.bambu import BambuClient
+
+    cache.clear()
+    make_user("anna", ROLE_MANAGER)
+    p = make_printer(profile_id="bambu_a1", host="10.0.0.9", port=8883, api_key="12345678")
+    login(client, "anna")
+    url = reverse("printer_file_thumbnail", args=[p.pk, "cache/a.3mf"])
+    calls = []
+
+    def thumbnail(self, path, timeout=20):
+        calls.append(path)
+        return b"\x89PNGdata"
+
+    monkeypatch.setattr(BambuClient, "thumbnail", thumbnail)
+    assert client.get(url).content == b"\x89PNGdata"
+    assert client.get(url).content == b"\x89PNGdata"
+    assert calls == ["cache/a.3mf"]
+    assert cache.get(f"printer:thumb:lock:{p.pk}") is None  # блокировка снята
+
+
+@pytest.mark.django_db
+def test_bambu_start_unexpected_error_is_message_not_500(client, monkeypatch):
+    from printers.drivers import bambu
+
+    make_user("operator", ROLE_OPERATOR)
+    p = make_printer(profile_id="bambu_a1", host="10.0.0.9", port=8883, api_key="12345678")
+    write_state(p.pk, {"status": base.READY, "temps": {}, "job": None, "updated": time.time()})
+    login(client, "operator")
+
+    def broken(self, *args, **kwargs):
+        raise RuntimeError("сбой в paho")
+
+    monkeypatch.setattr(bambu._Request, "run", broken)
+    resp = client.post(reverse("printer_start", args=[p.pk]), {"filename": "cache/a.3mf"}, follow=True)
+    assert resp.status_code == 200
+    assert "Сбой связи с принтером" in resp.content.decode()
+
+
+@pytest.mark.django_db
 def test_camera_frame_placeholder_when_page_unreachable(client):
     make_user("anna", ROLE_MANAGER)
     p = make_printer(profile_id="creality_k1c", host="127.0.0.1", port=7125)

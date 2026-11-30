@@ -233,6 +233,15 @@ def test_command_refused(client):
         client.pause()
 
 
+def test_unexpected_error_becomes_driver_error(client, monkeypatch):
+    def broken(self, *args, **kwargs):
+        raise RuntimeError("сбой")
+
+    monkeypatch.setattr(FakeRequest, "run", broken)
+    with pytest.raises(base.DriverError, match="Сбой связи с принтером"):
+        client.start("cache/a.3mf")
+
+
 def test_start_3mf_and_gcode(client):
     client.start("cache/Кубик.gcode.3mf")
     section, payload = FakeRequest.sent[-1]
@@ -347,6 +356,75 @@ def test_camera_bad_frame(tls_server):
     tls_server["frame"] = b"not a jpeg"
     with pytest.raises(base.DriverError):
         bambu.fetch_camera_frame("127.0.0.1", CODE, timeout=5, port=tls_server["port"])
+
+
+def test_tls_close_without_close_notify_is_a_clean_end(tmp_path):
+    """Принтер закрывает TLS без close_notify; на OpenSSL 3 это было SSL: UNEXPECTED_EOF_WHILE_READING."""
+    cert, key = make_cert("x")
+    (tmp_path / "c.pem").write_bytes(cert)
+    (tmp_path / "k.pem").write_bytes(key)
+    server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_ctx.load_cert_chain(tmp_path / "c.pem", tmp_path / "k.pem")
+    raw = socket.socket()
+    raw.bind(("127.0.0.1", 0))
+    raw.listen(1)
+
+    def serve():
+        conn, _ = raw.accept()
+        tls = server_ctx.wrap_socket(conn, server_side=True)
+        tls.sendall(b"listing")
+        tls.close()  # без unwrap(): close_notify не отправляется
+
+    threading.Thread(target=serve, daemon=True).start()
+    with raw, socket.create_connection(raw.getsockname(), timeout=5) as sock:
+        with bambu._tls_context().wrap_socket(sock, server_hostname="x") as tls:
+            data = b""
+            while chunk := tls.recv(100):
+                data += chunk
+    assert data == b"listing"
+
+
+class _Channel:
+    """Data-канал, у которого unwrap() падает, как у принтера, не приславшего close_notify."""
+
+    def __init__(self, payload):
+        self.payload = payload
+        self.closed = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.closed = True
+
+    def unwrap(self):
+        raise ssl.SSLEOFError(8, "EOF occurred in violation of protocol")
+
+    def makefile(self, mode, encoding=None):
+        return io.StringIO(self.payload.decode())
+
+    def recv(self, size):
+        chunk, self.payload = self.payload[:size], self.payload[size:]
+        return chunk
+
+
+def test_ftps_reads_do_not_unwrap_data_channel(monkeypatch):
+    ftp = bambu.ImplicitFTPS(context=bambu._tls_context())
+    monkeypatch.setattr(ftp, "sendcmd", lambda cmd: "200")
+    monkeypatch.setattr(ftp, "voidcmd", lambda cmd: "200")
+    monkeypatch.setattr(ftp, "voidresp", lambda: "226")
+    monkeypatch.setattr(
+        ftp,
+        "transfercmd",
+        lambda cmd, rest=None: _Channel(b"-rw-r--r-- 1 a b 5 Nov 1 10:00 x.3mf\r\nsecond\r\n"),
+    )
+    lines = []
+    assert ftp.retrlines("LIST /", lines.append) == "226"
+    assert lines == ["-rw-r--r-- 1 a b 5 Nov 1 10:00 x.3mf", "second"]
+    chunks = []
+    monkeypatch.setattr(ftp, "transfercmd", lambda cmd, rest=None: _Channel(b"0123456789"))
+    assert ftp.retrbinary("RETR /x", chunks.append, blocksize=4) == "226"
+    assert b"".join(chunks) == b"0123456789"
 
 
 def test_camera_unreachable():

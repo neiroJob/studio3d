@@ -26,6 +26,7 @@ import contextlib
 import ftplib
 import io
 import json
+import logging
 import re
 import socket
 import ssl
@@ -36,6 +37,8 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from . import base
+
+log = logging.getLogger(__name__)
 
 USERNAME = "bblp"
 MQTT_PORT = 8883
@@ -74,9 +77,14 @@ _SERIALS = {}  # хост → серийный номер (не меняется
 
 
 def _tls_context():
-    ctx = ssl.create_default_context()
+    # Без загрузки системных сертификатов: проверка цепочки всё равно отключена, а загрузка хранилища
+    # стоит десятки миллисекунд на каждое соединение.
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
+    # Принтер закрывает TLS-соединение без close_notify (особенно data-канал FTPS). OpenSSL 3 (Python в
+    # Docker/Linux) считает это ошибкой UNEXPECTED_EOF_WHILE_READING — просим относиться как к обычному концу.
+    ctx.options |= getattr(ssl, "OP_IGNORE_UNEXPECTED_EOF", 0)
     return ctx
 
 
@@ -420,9 +428,33 @@ class ImplicitFTPS(ftplib.FTP_TLS):
             conn = self.context.wrap_socket(conn, server_hostname=self.host, session=self.sock.session)
         return conn, size
 
+    # Стандартные retrlines/retrbinary/storbinary в конце передачи вызывают unwrap() data-канала и ждут
+    # close_notify от принтера. Принтер его не присылает: загрузка зависает до таймаута (A1, прошивка
+    # 01.09.00.00), а чтение на Linux/OpenSSL 3 падает с «SSL: UNEXPECTED_EOF_WHILE_READING». Итог передачи
+    # всё равно подтверждает ответ 226 по управляющему каналу (voidresp), поэтому канал просто закрываем.
+
+    def retrlines(self, cmd, callback=None):
+        callback = callback or print
+        self.sendcmd("TYPE A")
+        with self.transfercmd(cmd) as conn, conn.makefile("r", encoding=self.encoding) as fp:
+            while True:
+                line = fp.readline(self.maxline + 1)
+                if len(line) > self.maxline:
+                    raise ftplib.Error(f"got more than {self.maxline} bytes")
+                if not line:
+                    break
+                callback(line.rstrip("\r\n"))
+        return self.voidresp()
+
+    def retrbinary(self, cmd, callback, blocksize=8192, rest=None):
+        self.voidcmd("TYPE I")
+        with self.transfercmd(cmd, rest) as conn:
+            while data := conn.recv(blocksize):
+                callback(data)
+        return self.voidresp()
+
     def storbinary(self, cmd, fp, blocksize=8192, callback=None, rest=None):
-        """Как в ftplib, но без unwrap() data-канала: принтер не отвечает на close_notify и стандартная
-        загрузка зависает на последнем шаге до таймаута (проверено на A1, прошивка 01.09.00.00)."""
+        """Как в ftplib, но без unwrap() data-канала (см. выше)."""
         self.voidcmd("TYPE I")
         conn = self.transfercmd(cmd, rest)
         try:
@@ -518,10 +550,20 @@ class BambuClient(base.BaseClient):
     def _request(self):
         return _Request(self.host, self.port, self.api_key, self.timeout)
 
+    def _run(self, section, payload, match):
+        """Запрос по MQTT: любой неожиданный сбой становится DriverError с понятным текстом.
+
+        Иначе веб-страница получает необработанное исключение и показывает оператору «500»."""
+        try:
+            return self._request().run(section, payload, match=match)
+        except base.DriverError:
+            raise
+        except Exception as e:  # paho, ssl, потоки — не должны ронять страницу
+            log.exception("Bambu: сбой команды %s", payload.get("command"))
+            raise base.DriverError(f"Сбой связи с принтером ({type(e).__name__}: {e})") from e
+
     def _command(self, command, **extra):
-        reply = self._request().run(
-            "print", {"command": command, **extra}, match=_ack_matcher("print", command)
-        )
+        reply = self._run("print", {"command": command, **extra}, _ack_matcher("print", command))
         self._raise_if_refused(reply, "print")
 
     @staticmethod
@@ -585,7 +627,7 @@ class BambuClient(base.BaseClient):
         self._gcode("M140 S0")
 
     def set_light(self, on):
-        reply = self._request().run(
+        reply = self._run(
             "system",
             {
                 "command": "ledctrl",
@@ -596,7 +638,7 @@ class BambuClient(base.BaseClient):
                 "loop_times": 0,
                 "interval_time": 0,
             },
-            match=_ack_matcher("system", "ledctrl"),
+            _ack_matcher("system", "ledctrl"),
         )
         self._raise_if_refused(reply, "system")
 

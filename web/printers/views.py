@@ -179,6 +179,29 @@ def live(request, pk):
 THUMBNAIL_NAME_RE = re.compile(r"^(?!.*\.\.)[^\\]+\.(gcode|gco|g|3mf)$", re.IGNORECASE)
 
 
+def _bambu_thumbnail(pk, key, thumbnail, name):
+    """Миниатюра .3mf у Bambu: принтер отдаёт весь файл (1–2 МБ) по FTPS со скоростью ~200 КБ/с, то есть
+    5–8 с на файл, и тянет несколько соединений плохо. Поэтому скачиваем по одному файлу за раз на
+    принтер, а готовую миниатюру помним сутки: файл на карте памяти не меняется."""
+    lock_key = f"printer:thumb:lock:{pk}"
+    deadline = time.monotonic() + 40
+    while not cache.add(lock_key, 1, timeout=30):
+        time.sleep(0.4)
+        image = cache.get(key)
+        if image is not None:
+            return image
+        if time.monotonic() > deadline:
+            raise Http404
+    try:
+        image = cache.get(key)
+        if image is None:
+            image = thumbnail(name) or b""
+            cache.set(key, image, timeout=86400 if image else 300)
+    finally:
+        cache.delete(lock_key)
+    return image
+
+
 @right_required("view_dashboard")
 def file_thumbnail(request, pk, name):
     printer = get_object_or_404(Printer, pk=pk)
@@ -188,13 +211,38 @@ def file_thumbnail(request, pk, name):
     key = f"printer:thumb:{pk}:{name}"
     image = cache.get(key)
     if image is None:
-        image = thumbnail(name) or b""
-        cache.set(key, image, timeout=300)
+        if printer.profile.driver == "bambu":
+            image = _bambu_thumbnail(pk, key, thumbnail, name)
+        else:
+            image = thumbnail(name) or b""
+            cache.set(key, image, timeout=300)
     if not image:
         raise Http404
     resp = HttpResponse(image, content_type="image/png")
     resp["Cache-Control"] = "private, max-age=300"
     return resp
+
+
+BAMBU_FRAME_TTL = 8  # сек: кадр делят все открытые плитки и страницы (обновление — раз в 10 с)
+BAMBU_FRAME_STALE = 30  # сек: столько показываем прошлый кадр, если новый не получился
+BAMBU_FRAME_TIMEOUT = 9
+
+
+def _bambu_frame(printer, pk):
+    """Кадр камеры Bambu. Новое TLS-соединение и ожидание кадра занимают 3–7 с, а принтер держит всего
+    несколько камерных соединений: поэтому один запрос на принтер за раз, остальные получают прошлый кадр."""
+    last_key = f"printer:snapshot:last:{pk}"
+    lock_key = f"printer:snapshot:lock:{pk}"
+    if not cache.add(lock_key, 1, timeout=BAMBU_FRAME_TIMEOUT + 2):
+        return cache.get(last_key) or b""
+    try:
+        image = client_for(printer).snapshot(timeout=BAMBU_FRAME_TIMEOUT)
+    except DriverError:
+        return cache.get(last_key) or b""
+    finally:
+        cache.delete(lock_key)
+    cache.set(last_key, image, timeout=BAMBU_FRAME_STALE)
+    return image
 
 
 @right_required("view_dashboard")
@@ -205,15 +253,14 @@ def snapshot(request, pk):
     if image is None:
         image = b""
         profile = printer.profile
+        ttl = 3
         if profile and profile.camera_type == "bambu_tls":
-            try:
-                image = client_for(printer).snapshot(timeout=4)
-            except DriverError:
-                image = b""
+            image = _bambu_frame(printer, pk)
+            ttl = BAMBU_FRAME_TTL if image else 2
         elif profile:
             url = profile.snapshot_url_for(printer.host)
             image = (fetch_snapshot(url, timeout=4) if url else None) or b""
-        cache.set(key, image, timeout=3)
+        cache.set(key, image, timeout=ttl)
     if not image:
         resp = HttpResponse(NO_SIGNAL_SVG, content_type="image/svg+xml")
     else:
