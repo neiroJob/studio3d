@@ -50,7 +50,8 @@ def _items(printers):
 
 def dashboard_context(request):
     """Плитки принтеров и счётчики для дашборда."""
-    items = _items(list(Printer.objects.all()))
+    all_items = _items(list(Printer.objects.all()))  # один раз: на каждый принтер уходит 4–5 запросов к БД
+    items = all_items
     counts = {key: 0 for key, _, _ in FILTERS}
     counts["all"] = len(items)
     for it in items:
@@ -69,7 +70,7 @@ def dashboard_context(request):
     ]
     attention = [
         it
-        for it in _items(list(Printer.objects.all()))
+        for it in all_items
         if it["state"]["status"] in (base.ERROR, base.FINISHED, base.PAUSED)
         or it["state"]["heating_idle"]
         or it["state"].get("faults")
@@ -123,6 +124,24 @@ def acknowledge_faults(request, pk):
     return _redirect_back(request, printer)
 
 
+FILES_TTL = 20  # сек: список файлов с принтера (у Bambu — отдельное FTPS-соединение, ~2 с)
+
+
+def _printer_files(printer):
+    """Список файлов принтера с короткой памятью: повторный заход на вкладку не ходит на принтер.
+    Любое изменение файлов из Студии сбрасывает память (_drop_files_cache)."""
+    key = f"printer:files:{printer.pk}"
+    files = cache.get(key)
+    if files is None:
+        files = client_for(printer).list_files()[:200]
+        cache.set(key, files, timeout=FILES_TTL)
+    return files
+
+
+def _drop_files_cache(pk):
+    cache.delete(f"printer:files:{pk}")
+
+
 @right_required("view_dashboard")
 def detail(request, pk):
     printer = get_object_or_404(Printer, pk=pk)
@@ -142,7 +161,7 @@ def detail(request, pk):
         if not ctx["can_control"]:
             return redirect("printer_detail", pk=pk)
         try:
-            ctx["files"] = client_for(printer).list_files()[:200]
+            ctx["files"] = _printer_files(printer)
         except DriverError as e:
             ctx["files_error"] = str(e)
         ctx["upload_form"] = UploadForm()
@@ -186,21 +205,20 @@ THUMBNAIL_NAME_RE = re.compile(r"^(?!.*\.\.)[^\\]+\.(gcode|gco|g|3mf)$", re.IGNO
 def _bambu_thumbnail(pk, key, thumbnail, name):
     """Миниатюра .3mf у Bambu: принтер отдаёт весь файл (1–2 МБ) по FTPS со скоростью ~200 КБ/с, то есть
     5–8 с на файл, и тянет несколько соединений плохо. Поэтому скачиваем по одному файлу за раз на
-    принтер, а готовую миниатюру помним сутки: файл на карте памяти не меняется."""
+    принтер, а готовую миниатюру помним сутки: файл на карте памяти не меняется.
+
+    Запрос НИКОГДА не ждёт чужую загрузку: поток gunicorn (их всего 24 на всех) нельзя занимать
+    ожиданием — иначе страницы «История», «Обслуживание» и дашборд встают в очередь за миниатюрами.
+    Если принтер уже отдаёт другой файл, возвращаем None («ещё не готово») — страница спросит позже."""
     lock_key = f"printer:thumb:lock:{pk}"
-    deadline = time.monotonic() + 40
-    while not cache.add(lock_key, 1, timeout=30):
-        time.sleep(0.4)
-        image = cache.get(key)
-        if image is not None:
-            return image
-        if time.monotonic() > deadline:
-            raise Http404
+    if not cache.add(lock_key, 1, timeout=30):
+        return None
     try:
         image = cache.get(key)
         if image is None:
             image = thumbnail(name) or b""
-            cache.set(key, image, timeout=86400 if image else 300)
+            # Пусто — у файла нет картинки или принтер не ответил: не дёргаем его заново минут десять.
+            cache.set(key, image, timeout=86400 if image else 600)
     finally:
         cache.delete(lock_key)
     return image
@@ -212,11 +230,19 @@ def file_thumbnail(request, pk, name):
     thumbnail = getattr(client_for(printer), "thumbnail", None) if printer.profile else None
     if thumbnail is None or not THUMBNAIL_NAME_RE.match(name):
         raise Http404
+    is_bambu = printer.profile.driver == "bambu"
+    if is_bambu and not name.lower().endswith(".3mf"):
+        raise Http404  # в .gcode у Bambu нет картинки — не ходим за ней на принтер
     key = f"printer:thumb:{pk}:{name}"
     image = cache.get(key)
     if image is None:
-        if printer.profile.driver == "bambu":
+        if is_bambu:
             image = _bambu_thumbnail(pk, key, thumbnail, name)
+            if image is None:
+                resp = HttpResponse(status=202)  # принтер занят другой миниатюрой: повторить позже
+                resp["Retry-After"] = "3"
+                resp["Cache-Control"] = "no-store"
+                return resp
         else:
             image = thumbnail(name) or b""
             cache.set(key, image, timeout=300)
@@ -572,6 +598,7 @@ def upload(request, pk):
                 messages.success(request, f"{printer.name}: файл «{f.name}» {text}.")
                 if start_now:
                     target = reverse("printer_detail", args=[pk])
+    _drop_files_cache(pk)  # и при неудаче: на карте мог остаться недогруженный файл
     if key:
         cache.delete(key)
     if is_xhr:
@@ -603,6 +630,7 @@ def file_delete(request, pk):
         except DriverError as e:
             messages.error(request, f"{printer.name}: {e}")
         else:
+            _drop_files_cache(pk)
             audit.log(request, audit.Action.FILE_DELETE, target=printer.name, filename=path)
             messages.success(request, f"{printer.name}: файл «{path.rsplit('/', 1)[-1]}» удалён.")
     return redirect(target)
@@ -625,6 +653,7 @@ def file_rename(request, pk):
         except DriverError as e:
             messages.error(request, f"{printer.name}: {e}")
         else:
+            _drop_files_cache(pk)
             audit.log(
                 request, audit.Action.FILE_RENAME, target=printer.name, filename=path, new_name=new_name
             )

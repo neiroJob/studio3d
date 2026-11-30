@@ -370,3 +370,54 @@
     document.querySelectorAll("form[data-upload]").forEach(setup);
   });
 })();
+
+// Миниатюры файлов принтера: строго по одной за раз и только для строк, попавших на экран.
+// Раньше браузер просил сразу все (до 200), и каждая ждала принтер: все 6 соединений браузера
+// к серверу оказывались заняты, и остальные страницы (история, обслуживание…) вставали в очередь.
+// Сервер отвечает 200 (картинка), 202 («принтер занят другим файлом, спросите позже») или 404.
+(function () {
+  const MAX_TRIES = 40;
+  const queue = [];
+  let busy = false;
+
+  function pump() {
+    if (busy || !queue.length) return;
+    const job = queue.shift();
+    busy = true;
+    fetch(job.img.dataset.thumb, { credentials: "same-origin" })
+      .then(function (r) {
+        if (r.status === 202 && job.tries < MAX_TRIES) {
+          job.tries += 1;
+          setTimeout(function () { queue.push(job); pump(); }, 3000);
+          return null;
+        }
+        return r.ok ? r.blob() : null;
+      })
+      .then(function (blob) {
+        if (blob) {
+          job.img.src = URL.createObjectURL(blob);
+          job.img.style.visibility = "visible";
+        }
+      })
+      .catch(function () {})
+      .finally(function () { busy = false; pump(); });
+  }
+
+  document.addEventListener("DOMContentLoaded", function () {
+    const imgs = document.querySelectorAll("img[data-thumb]");
+    if (!imgs.length) return;
+    const enqueue = function (img) { queue.push({ img: img, tries: 0 }); pump(); };
+    if (!("IntersectionObserver" in window)) {
+      imgs.forEach(enqueue);
+      return;
+    }
+    const seen = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) {
+        if (!e.isIntersecting) return;
+        seen.unobserve(e.target);
+        enqueue(e.target);
+      });
+    });
+    imgs.forEach(function (img) { seen.observe(img); });
+  });
+})();

@@ -1082,6 +1082,66 @@ def test_bambu_thumbnail_is_downloaded_once(client, monkeypatch):
 
 
 @pytest.mark.django_db
+def test_bambu_thumbnail_busy_printer_answers_202_at_once(client, monkeypatch):
+    # Запрос не должен ждать чужую загрузку: поток gunicorn нельзя занимать ожиданием.
+    from printers.drivers.bambu import BambuClient
+
+    cache.clear()
+    make_user("anna", ROLE_MANAGER)
+    p = make_printer(profile_id="bambu_a1", host="10.0.0.9", port=8883, api_key="12345678")
+    login(client, "anna")
+    url = reverse("printer_file_thumbnail", args=[p.pk, "cache/a.3mf"])
+    cache.set(f"printer:thumb:lock:{p.pk}", 1, timeout=30)  # принтер уже отдаёт другой файл
+    calls = []
+    monkeypatch.setattr(BambuClient, "thumbnail", lambda self, path, timeout=20: calls.append(path))
+    started = time.monotonic()
+    resp = client.get(url)
+    assert resp.status_code == 202
+    assert time.monotonic() - started < 1
+    assert calls == []
+
+
+@pytest.mark.django_db
+def test_bambu_gcode_thumbnail_does_not_touch_printer(client, monkeypatch):
+    from printers.drivers.bambu import BambuClient
+
+    cache.clear()
+    make_user("anna", ROLE_MANAGER)
+    p = make_printer(profile_id="bambu_a1", host="10.0.0.9", port=8883, api_key="12345678")
+    login(client, "anna")
+    calls = []
+    monkeypatch.setattr(BambuClient, "thumbnail", lambda self, path, timeout=20: calls.append(path))
+    assert client.get(reverse("printer_file_thumbnail", args=[p.pk, "cache/a.gcode"])).status_code == 404
+    assert calls == []
+
+
+@pytest.mark.django_db
+def test_bambu_file_list_is_cached_and_dropped_after_delete(client, monkeypatch):
+    from printers.drivers.bambu import BambuClient
+
+    cache.clear()
+    make_user("operator", ROLE_OPERATOR)
+    p = make_printer(profile_id="bambu_a1", host="10.0.0.9", port=8883, api_key="12345678")
+    write_state(p.pk, {"status": base.READY, "temps": {}, "job": None, "updated": time.time()})
+    login(client, "operator")
+    listed = []
+
+    def list_files(self):
+        listed.append(1)
+        return [{"path": "cache/a.3mf", "size": 10, "modified": 1}]
+
+    monkeypatch.setattr(BambuClient, "list_files", list_files)
+    monkeypatch.setattr(BambuClient, "delete_file", lambda self, path: None)
+    files_url = reverse("printer_detail", args=[p.pk]) + "?tab=files"
+    assert client.get(files_url).status_code == 200
+    assert client.get(files_url).status_code == 200
+    assert len(listed) == 1  # второй заход — из памяти, на принтер не ходили
+    client.post(reverse("printer_file_delete", args=[p.pk]), {"path": "cache/a.3mf"})
+    assert client.get(files_url).status_code == 200
+    assert len(listed) == 2  # после удаления список перечитан
+
+
+@pytest.mark.django_db
 def test_bambu_start_unexpected_error_is_message_not_500(client, monkeypatch):
     from printers.drivers import bambu
 
