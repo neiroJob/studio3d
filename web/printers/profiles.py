@@ -13,7 +13,9 @@
     connection.web_ui  адрес родного веб-интерфейса, {host} заменяется на IP
     power_w         паспортная мощность, Вт, или null
     objects.chamber имя объекта Klipper с температурой камеры, или нет поля
-    camera.type     mjpeg_snapshot | webrtc_iframe | none
+    camera.type     mjpeg_snapshot | webrtc_iframe | bambu_tls | none
+                    (bambu_tls — камера Bambu Lab: кадры JPEG по TLS-порту 6000 с кодом доступа,
+                    их отдаёт драйвер; адрес в профиле не нужен)
     camera.snapshot_url  адрес снимка (для mjpeg_snapshot), {host} заменяется на IP
     camera.page_url      адрес страницы со встроенным видео (для webrtc_iframe) — когда
                     принтер отдаёт только WebRTC-страницу без отдельного снимка, она
@@ -28,6 +30,8 @@
                     на этот порт того же хоста (у K1C свет не виден через Moonraker,
                     только так). Состояние света при этом не известно вживую — показывается
                     последняя отправленная команда (Printer.light_hint)
+    light.driver_native  свет включает сам драйвер своей командой (Bambu Lab: ledctrl по MQTT),
+                    без G-code и без порта; состояние света приходит в статусе принтера
     tools           число экструдеров (по умолчанию 1)
     filament.runout_diameter  для Hall-датчика в objects.filament_sensor: порог min_diameter
                     из конфигурации принтера. Подписка на Diameter/is_active вместо
@@ -84,6 +88,11 @@ class Profile:
     def can(self, capability):
         return capability in self.capabilities
 
+    @property
+    def has_snapshot(self):
+        """Есть ли у камеры отдельные кадры для плитки и страницы принтера."""
+        return bool(self.snapshot_url) or self.camera_type == "bambu_tls"
+
     def web_ui_for(self, host):
         return self.web_ui.format(host=host) if self.web_ui else ""
 
@@ -110,10 +119,10 @@ def parse_profile(data, source="?"):
         light = data.get("light") or {}
         filament = data.get("filament") or {}
         light_native_port = light.get("native_port")
-        if "light" in caps and not light_native_port:
+        if "light" in caps and not light_native_port and not light.get("driver_native"):
             if not (light.get("object") and light.get("on_gcode") and light.get("off_gcode")):
                 raise ProfileError(
-                    f"{source}: для возможности light нужны light.native_port, "
+                    f"{source}: для возможности light нужны light.native_port, light.driver_native, "
                     "либо light.object, light.on_gcode и light.off_gcode"
                 )
         return Profile(

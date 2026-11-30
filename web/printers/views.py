@@ -176,7 +176,7 @@ def live(request, pk):
     )
 
 
-THUMBNAIL_NAME_RE = re.compile(r"^(?!.*\.\.)[^\\]+\.(gcode|gco|g)$", re.IGNORECASE)
+THUMBNAIL_NAME_RE = re.compile(r"^(?!.*\.\.)[^\\]+\.(gcode|gco|g|3mf)$", re.IGNORECASE)
 
 
 @right_required("view_dashboard")
@@ -203,8 +203,16 @@ def snapshot(request, pk):
     key = f"printer:snapshot:{pk}"
     image = cache.get(key)
     if image is None:
-        url = printer.profile.snapshot_url_for(printer.host) if printer.profile else ""
-        image = (fetch_snapshot(url, timeout=4) if url else None) or b""
+        image = b""
+        profile = printer.profile
+        if profile and profile.camera_type == "bambu_tls":
+            try:
+                image = client_for(printer).snapshot(timeout=4)
+            except DriverError:
+                image = b""
+        elif profile:
+            url = profile.snapshot_url_for(printer.host)
+            image = (fetch_snapshot(url, timeout=4) if url else None) or b""
         cache.set(key, image, timeout=3)
     if not image:
         resp = HttpResponse(NO_SIGNAL_SVG, content_type="image/svg+xml")
@@ -527,7 +535,7 @@ def upload_progress(request, pk, upload_id):
     return JsonResponse(cache.get(_upload_key(pk, upload_id)) or {})
 
 
-NEW_FILENAME_RE = re.compile(r"^[^/\\]+\.(gcode|gco|g)$", re.IGNORECASE)
+NEW_FILENAME_RE = re.compile(r"^[^/\\]+\.(gcode|gco|g|3mf)$", re.IGNORECASE)
 
 
 @right_required("print_control")
@@ -559,7 +567,7 @@ def file_rename(request, pk):
     if not printer.can("rename_file") or not path:
         messages.error(request, "Переименование файлов недоступно.")
     elif not NEW_FILENAME_RE.match(new_name):
-        messages.error(request, "Укажите новое имя файла с расширением .gcode/.gco/.g, без пути.")
+        messages.error(request, "Укажите новое имя файла с расширением .gcode/.gco/.g/.3mf, без пути.")
     else:
         try:
             client_for(printer).rename_file(path, new_name)
@@ -585,8 +593,9 @@ def _profiles_json():
                     "model": p.model,
                     "port": p.port,
                     "power_w": p.power_w,
-                    "camera": bool(p.snapshot_url or p.page_url),
+                    "camera": bool(p.has_snapshot or p.page_url),
                     "verified": p.verified,
+                    "driver": p.driver,
                 }
                 for p in items
             ]

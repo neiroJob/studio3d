@@ -1,0 +1,32 @@
+{
+  "print": {
+    "command": "push_status",
+    "gcode_state": "IDLE",
+    "mc_percent": 0,
+    "mc_remaining_time": 0,
+    "layer_num": 0,
+    "total_layer_num": 0,
+    "gcode_file": "",
+    "subtask_name": "",
+    "task_id": "0",
+    "project_id": "0",
+    "print_error": 0,
+    "stg_cur": 0,
+    "hms": [],
+    "lights_report": [
+      {
+        "node": "chamber_light",
+        "mode": "off"
+      }
+    ],
+    "chamber_temper": 5,
+    "nozzle_temper": 12.625,
+    "nozzle_target_temper": 0,
+    "bed_temper": 13.5,
+    "bed_target_temper": 0,
+    "sdcard": true,
+    "nozzle_diameter": "0.4",
+    "print_type": "idle",
+    "sequence_id": "1"
+  }
+}

@@ -92,6 +92,6 @@ class UploadForm(forms.Form):
 
     def clean_file(self):
         f = self.cleaned_data["file"]
-        if not f.name.lower().endswith((".gcode", ".gco", ".g")):
-            raise forms.ValidationError("Нужен файл G-code (.gcode).")
+        if not f.name.lower().endswith((".gcode", ".gco", ".g", ".3mf")):
+            raise forms.ValidationError("Нужен файл G-code (.gcode) или проект .3mf (Bambu Studio).")
         return f

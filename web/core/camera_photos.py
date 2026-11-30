@@ -147,6 +147,12 @@ class PhotoProvider:
         self.recent = {}
         self.slots = asyncio.Semaphore(2)
 
+    @staticmethod
+    def bambu_frame(printer):
+        from printers.drivers import client_for
+
+        return client_for(printer).snapshot(timeout=5)
+
     async def get(self, printer):
         lock = self.locks.setdefault(printer.pk, asyncio.Lock())
         async with lock:
@@ -162,6 +168,8 @@ class PhotoProvider:
                         data = await asyncio.to_thread(
                             fetch_snapshot, profile.snapshot_url_for(printer.host), 5
                         )
+                    elif profile.camera_type == "bambu_tls":
+                        data = await asyncio.to_thread(self.bambu_frame, printer)
                     elif profile.camera_type == "webrtc_iframe" and profile.page_url:
                         data = await asyncio.wait_for(webrtc_frame(profile.page_url_for(printer.host)), 35)
                     else:

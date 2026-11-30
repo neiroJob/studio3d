@@ -33,7 +33,7 @@ own server inside the studio network — no cloud account, no subscription, noth
 >   Informational `// Unknown command` notices stay in the diagnostic console and are omitted from dashboard cards.
 >
 > Verified on real hardware: **QIDI Q1 Pro** and **Creality K1C** (Moonraker), **Creality K1** (native
-> WebSocket). **QIDI Plus 4** is partially verified: connection, camera, light and file actions work; motion controls
+> WebSocket), **Bambu Lab A1** (LAN mode, MQTT). **QIDI Plus 4** is partially verified: connection, camera, light and file actions work; motion controls
 > await a printer firmware fault being resolved. More models are added after they are tested on real printers. See
 > [CHANGELOG.md](CHANGELOG.md) and [ROADMAP.md](ROADMAP.md).
 >
@@ -130,6 +130,7 @@ Nothing is installed on the printers; Studio3D talks to the stock firmware.
 | Creality | K1C (2025 revision) | moonraker + port 9999 for the light | ✅ verified on two printers, incl. starting prints |
 | Creality | K1 | creality_native (WebSocket 9999) | ✅ verified on a real printer, incl. starting prints |
 | Creality | early K1C revisions | creality_native | planned, after testing on hardware |
+| Bambu Lab | A1 | bambu (MQTT 8883, camera 6000, FTPS 990) | ✅ verified on a real printer in LAN-only mode with Developer mode: status, camera, light, pause/resume/cancel, starting `.3mf`, files |
 
 Any Klipper printer with Moonraker should work with a new profile — see
 [adding a printer model](README.ru.md#125-новая-модель-принтера-и-тесты-драйвера) and the

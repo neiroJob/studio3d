@@ -1,9 +1,10 @@
 """Реестр драйверов. Новый протокол = новый модуль с Client и Monitor (ТЗ, расширения уровня «драйвер»)."""
 
-from . import creality_native, moonraker
+from . import bambu, creality_native, moonraker
 from .base import DriverError  # noqa: F401
 
 DRIVERS = {
+    "bambu": (bambu.BambuClient, bambu.BambuMonitor),
     "moonraker": (moonraker.MoonrakerClient, moonraker.MoonrakerMonitor),
     "creality_native": (creality_native.CrealityNativeClient, creality_native.CrealityNativeMonitor),
 }

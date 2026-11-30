@@ -9,3 +9,4 @@ cryptography>=43
 requests-toolbelt>=1.0,<2
 aiortc>=1.13,<2
 Pillow>=10,<13
+paho-mqtt>=2,<3

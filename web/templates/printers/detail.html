@@ -17,7 +17,7 @@
 {% if tab == "now" %}
 <div class="g32">
   <div class="stack">
-    <div class="cam">{% if profile.camera_type == "mjpeg_snapshot" and profile.snapshot_url %}<img id="cam-{{ printer.pk }}" data-refresh src="{% url 'printer_snapshot' printer.pk %}" alt="Камера"><span class="live">Камера · обновление {{ camera_refresh }} с</span>{% elif profile.camera_type == "webrtc_iframe" and camera_page_url %}<iframe data-cam-fit src="{% url 'printer_camera_frame' printer.pk %}" title="Камера" allow="autoplay" scrolling="no"></iframe><span class="live">Камера · страница принтера</span>{% else %}<span class="live">Камеры нет</span>{% endif %}</div>
+    <div class="cam">{% if profile.has_snapshot %}<img id="cam-{{ printer.pk }}" data-refresh src="{% url 'printer_snapshot' printer.pk %}" alt="Камера"><span class="live">Камера · обновление {{ camera_refresh }} с</span>{% elif profile.camera_type == "webrtc_iframe" and camera_page_url %}<iframe data-cam-fit src="{% url 'printer_camera_frame' printer.pk %}" title="Камера" allow="autoplay" scrolling="no"></iframe><span class="live">Камера · страница принтера</span>{% else %}<span class="live">Камеры нет</span>{% endif %}</div>
   </div>
   <div class="stack" hx-get="{% url 'printer_live' printer.pk %}" hx-trigger="every 3s" hx-swap="innerHTML">
     {% include "printers/_live.html" %}
@@ -62,7 +62,7 @@
         data-check-url="{% url 'printer_check_file' printer.pk %}">
     {% csrf_token %}<h2>Загрузить G-code на принтер</h2>
     <div class="row">
-      <input type="file" name="file" accept=".gcode,.gco,.g" required>
+      <input type="file" name="file" accept=".gcode,.gco,.g,.3mf" required>
       <label class="check"><input type="checkbox" name="start"> Сразу запустить печать</label>
       <span class="spacer"></span><button class="btn pri" type="submit">Загрузить</button>
     </div>

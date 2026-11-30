@@ -1,7 +1,7 @@
 {% load printers_tags %}{% with p=item.printer s=item.state %}
 <div class="tile{% if s.status == 'error' %} err{% endif %}" style="--c:var({{ s.color }})">
   <a href="{% url 'printer_detail' p.pk %}" aria-label="{{ p.name }}">
-    {% if p.profile.snapshot_url %}<img class="thumb" id="cam-tile-{{ p.pk }}" hx-preserve="true" data-refresh src="{% url 'printer_snapshot' p.pk %}" alt="Камера {{ p.name }}" loading="lazy">
+    {% if p.profile.has_snapshot %}<img class="thumb" id="cam-tile-{{ p.pk }}" hx-preserve="true" data-refresh src="{% url 'printer_snapshot' p.pk %}" alt="Камера {{ p.name }}" loading="lazy">
     {% else %}<div class="thumb"></div>{% endif %}
   </a>
   <div style="min-width:0">

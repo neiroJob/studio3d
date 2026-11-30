@@ -197,6 +197,24 @@
       const power = document.getElementById("id_power_w");
       if (port) port.placeholder = String(p.port);
       if (power && !power.value && p.power_w) power.value = p.power_w;
+      applyKeyLabel(p);
+    }
+    // У Bambu Lab вместо API-ключа Moonraker — код доступа с экрана принтера.
+    function applyKeyLabel(p) {
+      const key = document.getElementById("id_api_key");
+      if (!key) return;
+      const wrap = key.closest(".field");
+      const label = wrap && wrap.querySelector("label");
+      const help = wrap && wrap.querySelector(".helptext");
+      if (!wrap.dataset.defLabel) {
+        wrap.dataset.defLabel = label ? label.textContent : "";
+        wrap.dataset.defHelp = help ? help.textContent : "";
+      }
+      const bambu = p.driver === "bambu";
+      if (label) label.textContent = bambu ? "Код доступа" : wrap.dataset.defLabel;
+      if (help) help.textContent = bambu
+        ? "Код доступа с экрана принтера (Настройки → Сеть). На принтере должны быть включены «Только локальная сеть» и «Режим разработчика»."
+        : wrap.dataset.defHelp;
     }
     if (selected && byId[selected]) man.value = byId[selected].man;
     else if (Object.keys(data).length === 1) man.value = Object.keys(data)[0];

@@ -33,8 +33,8 @@ def _commands(head):
 
 def check_gcode(head, tail, profile):
     """Список предупреждений по-русски. Пустой список — файл выглядит подходящим."""
-    if profile is None:
-        return []
+    if profile is None or (head or "").startswith("PK\x03\x04"):
+        return []  # проект .3mf — это zip-архив: G-code внутри не прочитать, проверять нечего
     warnings = []
     commands = _commands(head or "")
     title = profile.title
