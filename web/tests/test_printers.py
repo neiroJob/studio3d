@@ -1100,6 +1100,21 @@ def test_bambu_start_unexpected_error_is_message_not_500(client, monkeypatch):
 
 
 @pytest.mark.django_db
+def test_command_redirect_with_query_only_next_returns_to_printer_tab(client):
+    # Вкладка «Файлы» шлёт next="?tab=files": раньше при отказе запуска (занят, нет связи,
+    # ошибка принтера) это давало NoReverseMatch и HTTP 500.
+    make_user("operator", ROLE_OPERATOR)
+    p = make_printer(profile_id="bambu_a1", host="10.0.0.9", port=8883, api_key="12345678")
+    write_state(p.pk, {"status": base.PRINTING, "temps": {}, "job": None, "updated": time.time()})
+    login(client, "operator")
+    resp = client.post(
+        reverse("printer_start", args=[p.pk]), {"filename": "cache/a.3mf", "next": "?tab=files"}
+    )
+    assert resp.status_code == 302
+    assert resp["Location"] == reverse("printer_detail", args=[p.pk]) + "?tab=files"
+
+
+@pytest.mark.django_db
 def test_camera_frame_placeholder_when_page_unreachable(client):
     make_user("anna", ROLE_MANAGER)
     p = make_printer(profile_id="creality_k1c", host="127.0.0.1", port=7125)

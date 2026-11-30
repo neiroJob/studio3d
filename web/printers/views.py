@@ -7,7 +7,7 @@ from django.contrib import messages
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.http import Http404, HttpResponse, JsonResponse
+from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -100,7 +100,11 @@ def tiles(request):
 def _redirect_back(request, printer):
     nxt = request.POST.get("next") or request.GET.get("next")
     if nxt and url_has_allowed_host_and_scheme(nxt, {request.get_host()}):
-        return redirect(nxt)
+        if nxt.startswith("?"):
+            # «?tab=files» — это параметры страницы принтера, а не имя view и не путь
+            # (относительная ссылка вела бы на адрес самой команды).
+            nxt = reverse("printer_detail", args=[printer.pk]) + nxt
+        return HttpResponseRedirect(nxt)
     return redirect("printer_detail", pk=printer.pk)
 
 
