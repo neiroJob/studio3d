@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import json
 import time
 
 import pytest
@@ -9,6 +10,7 @@ from aiohttp import web
 from asgiref.sync import async_to_sync
 from django.contrib.auth.models import Group, User
 from django.core.cache import cache
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 from django.utils import timezone
 
@@ -18,13 +20,16 @@ from printers import collector
 from printers.drivers import base
 from printers.drivers.moonraker import MoonrakerClient, MoonrakerMonitor, job_from_history, normalize
 from printers.models import Printer, PrintJob
-from printers.profiles import get_profile
+from printers.profiles import all_profiles, get_profile
 from printers.state import read_state, view_state, write_state
 
 from .fake_moonraker import FakeMoonraker, load_fixture
 
 PASSWORD = "Pech-2026-studio"
 Q1 = get_profile("qidi_q1_pro")
+MOONRAKER_PROFILES = [p.id for p in all_profiles().values() if p.driver == "moonraker"]
+FILAMENT_PROFILES = [p for p in MOONRAKER_PROFILES if get_profile(p).objects.get("filament_sensor")]
+NEPTUNE = "elegoo_neptune_4_max"
 
 
 @pytest.fixture(autouse=True)
@@ -234,7 +239,7 @@ def test_hall_uses_verified_threshold(profile_id, diameter, present):
     assert bool(state["message"]) == (present is False)
 
 
-@pytest.mark.parametrize("profile_id", ["qidi_q1_pro", "creality_k1c", "qidi_plus_4"])
+@pytest.mark.parametrize("profile_id", FILAMENT_PROFILES)
 @pytest.mark.parametrize("print_state", ["printing", "paused"])
 def test_all_moonraker_profiles_report_missing_filament(profile_id, print_state):
     from printers.drivers.moonraker import subscribe_objects
@@ -260,7 +265,7 @@ def test_all_moonraker_profiles_report_missing_filament(profile_id, print_state)
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("profile_id", ["qidi_q1_pro", "creality_k1c", "qidi_plus_4"])
+@pytest.mark.parametrize("profile_id", FILAMENT_PROFILES)
 def test_filament_runout_reaches_dashboard_and_detail(client, profile_id):
     make_user("runout_operator", ROLE_OPERATOR)
     printer = make_printer(profile_id=profile_id)
@@ -638,11 +643,10 @@ def test_k1_ready_transition_recovers_completed_job():
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("profile_id", ["qidi_q1_pro", "creality_k1c", "qidi_plus_4"])
+@pytest.mark.parametrize("profile_id", MOONRAKER_PROFILES)
 def test_full_print_cycle_sets_awaiting_removal_and_history_moonraker(profile_id):
     """Полный цикл «печать идёт → завершилась» через настоящий PrinterWorker (не только через
-    on_job напрямую) должен писать в историю и выставлять «ждёт снятия» — для обоих профилей
-    на драйвере moonraker, не только для того, на котором баг не проявлялся (K1C)."""
+    on_job напрямую) должен писать в историю и выставлять «ждёт снятия» для всех профилей Moonraker."""
 
     async def scenario(worker):
         import aiohttp
@@ -697,6 +701,114 @@ def test_full_print_cycle_sets_awaiting_removal_and_history_moonraker(profile_id
 
 
 # --- веб: права, добавление, команды ----------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_opennept4une_add_check_and_light(client, fake):
+    make_user("neptune_admin", ROLE_ADMIN)
+    login(client, "neptune_admin")
+    form = client.get(reverse("printer_add"))
+    models = json.loads(form.context["profiles_json"])["Elegoo"]
+    model = next(m for m in models if m["id"] == NEPTUNE)
+    assert model["port"] == 7125 and model["driver"] == "moonraker"
+    assert "OpenNept4une" in model["model"] and not model["verified"] and not model["camera"]
+
+    data = {"profile_id": NEPTUNE, "host": "127.0.0.1", "port": fake.port}
+    fake.status["print_stats"] = {"state": "standby"}
+    check = client.post(reverse("printer_check"), data)
+    assert "Связь есть" in check.content.decode() and check.context["hours"] == 100
+    response = client.post(reverse("printer_add"), {**data, "name": "Max-1", "amortization_hours": 5000})
+    printer = Printer.objects.get()
+    assert response.url == reverse("printer_detail", args=[printer.pk])
+    assert printer.print_seconds_base == 360000
+    state = normalize(
+        {
+            "print_stats": {"state": "standby"},
+            "extruder": {"temperature": 24, "target": 0},
+            "heater_bed": {"temperature": 23, "target": 0},
+            "filament_switch_sensor filament_sensor": {"filament_detected": True, "enabled": True},
+            "output_pin Frame_Light": {"value": 0},
+            "output_pin Part_Light": {"value": 1},
+        },
+        profile=printer.profile,
+    )
+    write_state(printer.pk, state)
+    page = client.get(response.url)
+    assert page.context["web_ui"] == "http://127.0.0.1/"
+    assert "Включить свет" in page.content.decode()
+    assert state["filament"]["present"] is True and state["temps"]["chamber"] is None
+    for mode in ("on", "off"):
+        client.post(reverse("printer_light", args=[printer.pk, mode]))
+    assert [call for call in fake.calls if call[0] == "/printer/gcode/script"] == [
+        ("/printer/gcode/script", {"script": "Frame_Light_ON"}),
+        ("/printer/gcode/script", {"script": "Frame_Light_OFF"}),
+    ]
+
+
+@pytest.mark.django_db
+def test_opennept4une_files_and_print_controls(client, fake):
+    make_user("neptune_operator", ROLE_OPERATOR)
+    login(client, "neptune_operator")
+    printer = make_printer(name="Max-1", profile_id=NEPTUNE, port=fake.port)
+    write_state(printer.pk, normalize({"webhooks": {"state": "ready"}}, profile=printer.profile))
+    name = "gear_z24.gcode"
+    files = client.get(reverse("printer_detail", args=[printer.pk]), {"tab": "files"})
+    assert name in files.content.decode()
+    good = b"PRINT_START BED_TEMP=60 EXTRUDER_TEMP=205\n; printer_model = Elegoo Neptune 4 Max\n"
+    fake.gcode_files[name] = good
+    upload = reverse("printer_upload", args=[printer.pk])
+    client.post(upload, {"file": SimpleUploadedFile(name, good)})
+    assert fake.uploads == [{"filename": name, "size": len(good), "print": None}]
+    start = reverse("printer_start", args=[printer.pk])
+    fake.gcode_files["other.gcode"] = b"START_PRINT\n; printer_model = Elegoo Neptune 4 Pro\n"
+    warning = client.post(start, {"filename": "other.gcode"}).content.decode()
+    assert "PRINT_START" in warning and "Neptune 4 Pro" in warning
+    assert not any(path == "/printer/print/start" for path, _ in fake.calls)
+    client.post(start, {"filename": name})
+    for action in ("pause", "resume", "cancel", "heaters_off"):
+        client.post(reverse("printer_command", args=[printer.pk, action]))
+    assert [call for call in fake.calls if call[0].startswith("/printer/")] == [
+        ("/printer/print/start", {"filename": name}),
+        ("/printer/print/pause", {}),
+        ("/printer/print/resume", {}),
+        ("/printer/print/cancel", {}),
+        ("/printer/gcode/script", {"script": "TURN_OFF_HEATERS"}),
+    ]
+
+
+@pytest.mark.django_db
+def test_opennept4une_disconnected_klipper_blocks_start(client, fake):
+    make_user("neptune_offline", ROLE_OPERATOR)
+    login(client, "neptune_offline")
+    printer = make_printer(name="Max-1", profile_id=NEPTUNE, port=fake.port)
+    fake.data["server_info"].update(klippy_connected=False, klippy_state="disconnected")
+
+    async def read_initial_state():
+        import aiohttp
+
+        received = asyncio.Event()
+
+        async def record_state(state):
+            await worker.on_state(state)
+            received.set()
+
+        async with aiohttp.ClientSession() as session:
+            monitor = MoonrakerMonitor(printer.host, printer.port, profile=printer.profile, session=session)
+            worker = collector.PrinterWorker(printer, session)
+            task = asyncio.create_task(monitor.run(record_state, worker.on_job, history_since=time.time()))
+            try:
+                await asyncio.wait_for(received.wait(), 5)
+            finally:
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+
+    async_to_sync(read_initial_state)()
+    page = client.get(reverse("printer_detail", args=[printer.pk]))
+    assert "Moonraker потерял связь с Klipper" in page.content.decode()
+    assert "Поставить на печать" not in page.content.decode()
+    client.post(reverse("printer_start", args=[printer.pk]), {"filename": "part.gcode"})
+    assert not any(path == "/printer/print/start" for path, _ in fake.calls)
 
 
 @pytest.mark.django_db
@@ -960,8 +1072,6 @@ def test_files_tab_and_upload(client, fake):
     login(client, "sergey")
     html = client.get(reverse("printer_detail", args=[p.pk]) + "?tab=files").content.decode()
     assert "gear_z24.gcode" in html and "Печать" in html
-    from django.core.files.uploadedfile import SimpleUploadedFile
-
     client.post(
         reverse("printer_upload", args=[p.pk]),
         {"file": SimpleUploadedFile("part.gcode", b"PRINT_START BED=60\nG1 X1\n")},
@@ -974,9 +1084,10 @@ def test_files_tab_and_upload(client, fake):
 
 
 @pytest.mark.django_db
-def test_files_tab_delete_and_rename_buttons_and_views(client, fake):
+@pytest.mark.parametrize("profile_id", ["qidi_q1_pro", NEPTUNE])
+def test_files_tab_delete_and_rename_buttons_and_views(client, fake, profile_id):
     make_user("sergey", ROLE_OPERATOR)
-    p = make_printer(port=fake.port)
+    p = make_printer(port=fake.port, profile_id=profile_id)
     write_state(p.pk, {"status": base.READY, "temps": {}, "job": None, "updated": time.time()})
     login(client, "sergey")
     html = client.get(reverse("printer_detail", args=[p.pk]) + "?tab=files").content.decode()
@@ -1359,8 +1470,6 @@ def test_start_asks_confirmation_for_foreign_file(client, fake):
 
 @pytest.mark.django_db
 def test_upload_checks_gcode(client, fake):
-    from django.core.files.uploadedfile import SimpleUploadedFile
-
     make_user("sergey", ROLE_OPERATOR)
     p = make_printer(port=fake.port)
     login(client, "sergey")

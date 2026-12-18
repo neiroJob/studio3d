@@ -119,18 +119,23 @@ off-site backups · English UI. The order is not fixed yet. Full plan: [ROADMAP.
 
 ## Supported printers
 
-Nothing is installed on the printers; Studio3D talks to the stock firmware.
+Studio3D connects to the firmware already installed on each printer. Choose the matching model and firmware below.
 
 | Vendor | Model | Driver | Status |
 | --- | --- | --- | --- |
 | QIDI | Q1 Pro | moonraker | ✅ profile verified on a real printer |
 | QIDI | Plus 4 | moonraker | ⚠️ connection, camera, light and file actions verified; motion controls pending |
 | QIDI | Q2 | moonraker | planned, after testing on hardware |
-| Elegoo | Neptune 4 Max | moonraker | planned, after testing on hardware |
+| Elegoo | Neptune 4 Max (OpenNept4une) | moonraker | Tested with a simulator. Hardware verification pending |
 | Creality | K1C (2025 revision) | moonraker + port 9999 for the light | ✅ verified on two printers, incl. starting prints |
 | Creality | K1 | creality_native (WebSocket 9999) | ✅ verified on a real printer, incl. starting prints |
 | Creality | early K1C revisions | creality_native | planned, after testing on hardware |
 | Bambu Lab | A1 | bambu (MQTT 8883, camera 6000, FTPS 990) | ✅ verified on a real printer in LAN-only mode with Developer mode: status, camera, light, pause/resume/cancel, starting `.3mf`, files |
+
+For **Neptune 4 Max**, select the OpenNept4une profile and use Moonraker port `7125`. Enable the
+`[history]` component for job history and print hours. The profile uses the
+[OpenNept4une defaults](https://github.com/OpenNeptune3D/OpenNept4une/blob/main/printer-confs/base.cfg)
+for `PRINT_START`, the filament switch and the frame light. The camera is unconfigured.
 
 Any Klipper printer with Moonraker should work with a new profile — see
 [adding a printer model](README.ru.md#125-новая-модель-принтера-и-тесты-драйвера) and the

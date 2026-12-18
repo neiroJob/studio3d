@@ -115,8 +115,9 @@ def normalize(status, meta=None, profile=None, connected=True, now=None):
     if klippy in ("shutdown", "error"):
         result = base.ERROR
         message = explain(webhooks.get("state_message") or "Klipper остановлен")
-    elif klippy == "startup":
-        return {**base.offline_state("Klipper запускается", now), "temps": temps}
+    elif klippy in ("startup", "disconnected"):
+        reason = "Klipper запускается" if klippy == "startup" else "Moonraker потерял связь с Klipper"
+        return {**base.offline_state(reason, now), "temps": temps}
     else:
         state = stats.get("state", "standby")
         result = {
@@ -708,7 +709,7 @@ class MoonrakerMonitor(base.BaseMonitor):
             elif method == "notify_klippy_ready":
                 asyncio.create_task(self._subscribe(ws, on_state))
             elif method in ("notify_klippy_shutdown", "notify_klippy_disconnected"):
-                state = "shutdown" if method.endswith("shutdown") else "startup"
+                state = "shutdown" if method.endswith("shutdown") else "disconnected"
                 self.status.setdefault("webhooks", {})["state"] = state
                 await self._emit_state(on_state)
             elif method == "notify_history_changed" and params:

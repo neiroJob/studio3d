@@ -18,7 +18,7 @@ from printers.models import PrintJob
 from printers.state import view_state, write_state
 
 from .fake_moonraker import FakeMoonraker
-from .test_printers import Q1, login, make_printer, make_user
+from .test_printers import MOONRAKER_PROFILES, Q1, login, make_printer, make_user
 
 
 def test_long_job_uses_end_time_and_printer_clock():
@@ -127,7 +127,7 @@ def test_periodic_history_recovers_without_any_ws_notification(monkeypatch):
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("profile_id", ["qidi_q1_pro", "qidi_plus_4", "creality_k1c", "creality_k1"])
+@pytest.mark.parametrize("profile_id", [*MOONRAKER_PROFILES, "creality_k1"])
 def test_completed_then_fault_keeps_history_and_removal(client, profile_id):
     printer = make_printer(profile_id=profile_id, history_since=time.time() - 2000)
     user = make_user("operator", ROLE_OPERATOR)

@@ -1,0 +1,32 @@
+# Конфигурация OpenNept4une: https://github.com/OpenNeptune3D/OpenNept4une/blob/main/printer-confs/base.cfg
+id: elegoo_neptune_4_max
+manufacturer: Elegoo
+model: Neptune 4 Max (OpenNept4une)
+driver: moonraker
+verified: false
+
+connection:
+  port: 7125
+  web_ui: "http://{host}/"
+
+power_w: null
+build_volume_mm: [420, 420, 480]
+tools: 1
+
+objects:
+  filament_sensor: "filament_switch_sensor filament_sensor"
+
+camera:
+  type: none
+
+capabilities: [pause, resume, cancel, start_file, upload, light, delete_file, rename_file]
+
+# Кнопка света управляет рамой. Подсветка печатающей головки (Part_Light) независима.
+light:
+  object: "output_pin Frame_Light"
+  on_gcode: Frame_Light_ON
+  off_gcode: Frame_Light_OFF
+
+gcode:
+  start_macro: PRINT_START
+  model_names: ["Elegoo Neptune 4 Max", "Neptune 4 Max", "Elegoo Neptune 4 Max (OpenNept4une)"]

@@ -27,7 +27,7 @@ Studio3D делается по этапам: каждый заканчивает
 | [Android and cameras / Android и камеры](#android-и-камеры) | Android operator client, snapshots, streaming and timelapses | 🟡 Android 0.1.0, further camera work planned |
 | [Statistics / Статистика](#статистика) | Printed items, materials, defects, printer utilisation | ⚪ planned |
 | [For customers / Для клиентов](#для-клиентов) | Order status link, request form / website widget | ⚪ planned |
-| [More printers / Ещё принтеры](#ещё-принтеры) | QIDI Q2, Elegoo Neptune 4 Max, printer discovery | ⚪ planned |
+| [More printers / Ещё принтеры](#ещё-принтеры) | QIDI Q2, Elegoo Neptune 4 Max, printer discovery | 🟡 in progress |
 | [Maintenance / ТО](#то) | Schedules, reminders, log | ⚪ planned |
 | [Devices and extensions / Устройства и расширения](#устройства-и-расширения) | MQTT, smart plugs, climate, extension packages | ⚪ planned |
 | [Reliability / Надёжность](#надёжность) | Off-site backup of order files, personal-data compliance | ⚪ planned |
@@ -124,7 +124,7 @@ Studio3D делается по этапам: каждый заканчивает
 
 ## Ещё принтеры
 
-- QIDI Q2, Elegoo Neptune 4 Max — после проверки на реальных принтерах; QIDI Plus 4 — довести проверку.
+- QIDI Q2 — добавить после проверки на принтере. Завершить аппаратную проверку QIDI Plus 4 и Elegoo Neptune 4 Max с OpenNept4une.
 - Мастер подключения с автопоиском принтеров в сети.
 
 ## ТО
