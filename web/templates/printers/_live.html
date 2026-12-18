@@ -42,7 +42,8 @@
 {% if p|can:"light" %}
 <div class="panel row" style="padding:12px 16px">
   <span>Свет в принтере{% if s.light is not None %}: <b>{% if s.light %}включён{% else %}выключен{% endif %}</b>{% endif %}</span><span class="spacer"></span>
-  {% if can_control %}
+  {% if not s.light_available %}<span class="muted">Нет связи с Klipper</span>
+  {% elif can_control %}
     {% if s.light is not None %}
       <form class="inline" method="post" action="{% url 'printer_light' p.pk s.light|yesno:'off,on' %}" data-busy="Свет переключается…">{% csrf_token %}<button class="btn sm">{% if s.light %}Выключить свет{% else %}Включить свет{% endif %}</button></form>
     {% else %}

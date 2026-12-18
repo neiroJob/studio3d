@@ -20,7 +20,7 @@ from accounts.roles import has_right
 from printers.drivers import base, client_for
 from printers.drivers.base import DriverError
 from printers.models import Printer, PrinterFault
-from printers.state import read_state, view_state, write_state
+from printers.state import light_available, read_state, view_state, write_state
 
 from . import audit
 from .camera_photos import PhotoProvider, PhotoUnavailable
@@ -149,7 +149,7 @@ def printer_data(printer, user):
         "faults": state.get("faults") or [],
         "heating_idle": state.get("heating_idle") or [],
         "light": state.get("light"),
-        "can_light": printer.can("light") and has_right(user, "print_control"),
+        "can_light": state["light_available"] and has_right(user, "print_control"),
         "camera": bool(printer.profile and printer.profile.camera_type != "none"),
         "print_hours": printer.print_hours,
         "on_hours": printer.on_hours,
@@ -251,6 +251,8 @@ def light(request, pk):
         on = data.get("on")
         if type(on) is not bool:
             raise ValueError
+        if not light_available(printer, read_state(pk)):
+            return error("Нет связи с Klipper", 503)
         client_for(printer).set_light(on)
     except (ValueError, UnicodeError):
         return error("Укажите on: true или false", 400)
@@ -259,7 +261,7 @@ def light(request, pk):
     printer.light_hint = on
     printer.save(update_fields=["light_hint"])
     state = read_state(pk)
-    if state:
+    if state and light_available(printer, state):
         write_state(pk, dict(state, light=on))
     audit.log(request, audit.Action.PRINTER_LIGHT, target=printer.name, on=on, via="android")
     return JsonResponse({"ok": True, "on": on})

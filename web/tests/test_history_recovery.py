@@ -1,6 +1,8 @@
 import asyncio
 import time
+from contextlib import asynccontextmanager
 from email.utils import formatdate
+from unittest.mock import AsyncMock
 
 import aiohttp
 import pytest
@@ -15,10 +17,191 @@ from printers import collector
 from printers.drivers import base
 from printers.drivers.moonraker import MoonrakerMonitor, job_from_history, normalize
 from printers.models import PrintJob
+from printers.profiles import get_profile
 from printers.state import view_state, write_state
 
 from .fake_moonraker import FakeMoonraker
-from .test_printers import MOONRAKER_PROFILES, Q1, login, make_printer, make_user
+from .test_printers import MOONRAKER_PROFILES, NEPTUNE, Q1, login, make_printer, make_user
+
+
+@asynccontextmanager
+async def monitored(fake):
+    states = asyncio.Queue()
+    jobs = AsyncMock()
+    await fake.start_async()
+    try:
+        async with aiohttp.ClientSession() as session:
+            monitor = MoonrakerMonitor("127.0.0.1", fake.port, profile=get_profile(NEPTUNE), session=session)
+            task = asyncio.create_task(monitor.run(states.put, jobs, history_since=time.time()))
+            try:
+                async with asyncio.timeout(4):
+                    yield states, jobs, task
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+    finally:
+        await fake.stop_async()
+
+
+def test_klipper_connection_flag_and_recovery_without_ready_notification(monkeypatch):
+    async def scenario():
+        fake = FakeMoonraker()
+        fake.data["server_info"].update(klippy_connected=False, klippy_state="ready")
+        monkeypatch.setattr(MoonrakerMonitor, "RECHECK_SECONDS", 0.05, raising=False)
+        async with monitored(fake) as (states, _, _task):
+            assert (await states.get())["status"] == base.OFFLINE
+            assert not fake.calls
+            fake.data["server_info"]["klippy_connected"] = True
+            assert (await states.get())["status"] == base.PRINTING
+
+    asyncio.run(scenario())
+
+
+def test_klipper_lost_disconnect_notification_does_not_keep_stale_ready(monkeypatch):
+    async def scenario():
+        fake = FakeMoonraker()
+        fake.status["print_stats"] = {"state": "standby"}
+        monkeypatch.setattr(MoonrakerMonitor, "RECHECK_SECONDS", 0.1)
+        async with monitored(fake) as (states, _, _task):
+            assert (await states.get())["status"] == base.READY
+            fake.data["server_info"]["klippy_connected"] = False
+            assert (await states.get())["status"] == base.OFFLINE
+            assert len(fake.calls) == 1
+
+    asyncio.run(scenario())
+
+
+def test_klipper_disconnect_invalidates_inflight_snapshot_and_stale_updates():
+    async def scenario():
+        fake = FakeMoonraker()
+
+        async def disconnect_before_reply(ws, data):
+            await fake.notify("notify_klippy_disconnected", [])
+            await ws.send_json({"id": data["id"], "result": {"status": fake.status}})
+            await fake.notify("notify_status_update", [
+                {"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"}}, 2.0
+            ])
+            await fake.notify("notify_gcode_response", ["// marker"])
+
+        fake.subscribe_override = disconnect_before_reply
+        async with monitored(fake) as (states, _, _task):
+            while True:
+                state = await states.get()
+                assert state["status"] == base.OFFLINE and not state["job"]
+                if "// marker" in state["console"]:
+                    break
+            fake.subscribe_override = None
+            await fake.notify("notify_klippy_ready", [])
+            assert (await states.get())["status"] == base.PRINTING
+
+    asyncio.run(scenario())
+
+
+def test_klipper_failed_resubscription_returns_to_worker():
+    async def scenario():
+        fake = FakeMoonraker()
+
+        async def reject(ws, data):
+            await ws.send_json({"id": data["id"], "error": {"message": "subscription failed"}})
+
+        async with monitored(fake) as (states, _, task):
+            assert (await states.get())["status"] == base.PRINTING
+            await fake.notify("notify_klippy_disconnected", [])
+            assert (await states.get())["status"] == base.OFFLINE
+            fake.subscribe_override = reject
+            await fake.notify("notify_klippy_ready", [])
+            with pytest.raises(base.DriverError, match="subscription failed"):
+                await task
+
+    asyncio.run(scenario())
+
+
+def test_klipper_disconnect_recovers_lost_end_without_waiting_for_poll():
+    async def scenario():
+        fake = FakeMoonraker()
+        async with monitored(fake) as (states, jobs, _task):
+            assert (await states.get())["status"] == base.PRINTING
+            fake.data["history"] = [{
+                "job_id": "DISCONNECT", "filename": "gear_z24.gcode", "status": "klippy_disconnect",
+                "start_time": time.time() - 1800, "end_time": time.time(), "print_duration": 1790
+            }]
+            await fake.notify("notify_klippy_disconnected", [])
+            assert (await states.get())["status"] == base.OFFLINE
+            while not jobs.await_count:
+                await asyncio.sleep(0.02)
+            assert jobs.await_args.args[0]["external_id"] == "DISCONNECT"
+
+    asyncio.run(scenario())
+
+
+def test_klipper_reused_filename_gets_new_slicer_weight():
+    async def scenario():
+        fake = FakeMoonraker()
+        async with monitored(fake) as (states, _, _task):
+            assert (await states.get())["job"]["filament_g_total"] == 42.7
+            await fake.notify("notify_status_update", [{"print_stats": {"state": "complete"}}, 2.0])
+            await states.get()
+            fake.data["metadata"]["filament_weight_total"] = 20
+            await fake.notify("notify_status_update", [{"print_stats": {"state": "printing"}}, 3.0])
+            assert (await states.get())["job"]["filament_g_total"] == 20
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.django_db(transaction=True)
+def test_klipper_disconnect_then_ws_gap_restores_finished_job():
+    printer = make_printer(profile_id=NEPTUNE)
+    worker = collector.PrinterWorker(printer, session=None)
+    now = time.time()
+    state = normalize({"print_stats": {"state": "printing", "filename": "part.gcode"}}, now=now - 100)
+    async_to_sync(worker.on_state)(state)
+    async_to_sync(worker.on_state)(normalize({"webhooks": {"state": "disconnected"}}))
+    job = job_from_history({
+        "job_id": "last", "filename": "part.gcode", "status": "completed",
+        "start_time": now - 400, "end_time": now - 90, "print_duration": 300,
+    })
+    async_to_sync(worker.on_job)(dict(job, latest_backfill=True), live=False)
+    async_to_sync(worker.on_state)(normalize({"print_stats": {"state": "standby"}}))
+    printer.refresh_from_db()
+    assert printer.awaiting_removal and printer.print_seconds == 300
+
+
+@pytest.mark.django_db(transaction=True)
+def test_klipper_partial_replay_keeps_confirmed_duration_and_material():
+    printer = make_printer(profile_id=NEPTUNE)
+    now = time.time()
+    job = {
+        "job_id": "job1", "filename": "part.gcode", "status": "completed",
+        "start_time": now - 400, "end_time": now - 90,
+    }
+    save = async_to_sync(collector.save_job)
+    save(printer.pk, job_from_history({
+        **job, "print_duration": 300, "total_duration": 310, "filament_used": 6000,
+        "metadata": {"filament_weight_total": 20}
+    }), True)
+    save(printer.pk, job_from_history(job), True)
+    saved = printer.jobs.get()
+    assert printer.print_seconds == 300 and saved.total_duration == 310
+    assert saved.filament_mm == 6000 and saved.filament_g == 20
+
+
+@pytest.mark.django_db(transaction=True)
+def test_klipper_old_completion_does_not_reopen_removal_during_next_print():
+    printer = make_printer(profile_id=NEPTUNE)
+    worker = collector.PrinterWorker(printer, session=None)
+    now = time.time()
+    job = job_from_history({
+        "job_id": "old", "filename": "part.gcode", "status": "completed",
+        "start_time": now - 400, "end_time": now - 90, "print_duration": 300,
+    })
+    async_to_sync(worker.on_job)(job, live=True)
+    async_to_sync(worker.on_state)(normalize({
+        "print_stats": {"state": "printing", "filename": "part.gcode", "print_duration": 5}
+    }))
+    async_to_sync(worker.on_job)(job, live=True)
+    async_to_sync(worker.on_state)(normalize({"webhooks": {"state": "disconnected"}}))
+    printer.refresh_from_db()
+    assert not printer.awaiting_removal and printer.jobs.count() == 1
 
 
 def test_long_job_uses_end_time_and_printer_clock():

@@ -1,8 +1,8 @@
 {% if error %}
 <div class="result bad"><b>Связи нет.</b> {{ error }}</div>
 {% else %}
-<div class="result ok"{% if hours is not None %} data-fill-hours="{{ hours|stringformat:'s' }}"{% endif %}>
-  <b>Связь есть.</b> Ответ за {{ result.latency_ms }} мс.
+<div class="result {% if result.moonraker and result.klippy_state != 'ready' %}bad{% else %}ok{% endif %}"{% if hours is not None %} data-fill-hours="{{ hours|stringformat:'s' }}"{% endif %}>
+  <b>{% if result.moonraker and result.klippy_state != 'ready' %}Moonraker отвечает, Klipper не готов.{% else %}Связь есть.{% endif %}</b> Ответ за {{ result.latency_ms }} мс.
   <dl class="kv" style="margin-top:8px">
     {% if result.moonraker %}<dt>Moonraker</dt><dd>{{ result.moonraker }}</dd>{% elif result.protocol %}<dt>Протокол</dt><dd>{{ result.protocol }}</dd>{% endif %}
     {% if result.klipper %}<dt>Прошивка</dt><dd>{{ result.klipper }}</dd>{% endif %}

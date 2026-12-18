@@ -750,7 +750,7 @@ def test_opennept4une_files_and_print_controls(client, fake):
     make_user("neptune_operator", ROLE_OPERATOR)
     login(client, "neptune_operator")
     printer = make_printer(name="Max-1", profile_id=NEPTUNE, port=fake.port)
-    write_state(printer.pk, normalize({"webhooks": {"state": "ready"}}, profile=printer.profile))
+    write_state(printer.pk, normalize({"print_stats": {"state": "standby"}}, profile=printer.profile))
     name = "gear_z24.gcode"
     files = client.get(reverse("printer_detail", args=[printer.pk]), {"tab": "files"})
     assert name in files.content.decode()
@@ -765,7 +765,10 @@ def test_opennept4une_files_and_print_controls(client, fake):
     assert "PRINT_START" in warning and "Neptune 4 Pro" in warning
     assert not any(path == "/printer/print/start" for path, _ in fake.calls)
     client.post(start, {"filename": name})
-    for action in ("pause", "resume", "cancel", "heaters_off"):
+    for action, status in (
+        ("pause", base.PRINTING), ("resume", base.PAUSED), ("cancel", base.PRINTING), ("heaters_off", base.READY)
+    ):
+        write_state(printer.pk, {"status": status})
         client.post(reverse("printer_command", args=[printer.pk, action]))
     assert [call for call in fake.calls if call[0].startswith("/printer/")] == [
         ("/printer/print/start", {"filename": name}),
@@ -774,6 +777,79 @@ def test_opennept4une_files_and_print_controls(client, fake):
         ("/printer/print/cancel", {}),
         ("/printer/gcode/script", {"script": "TURN_OFF_HEATERS"}),
     ]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("connected,klippy,actual", [(False, "ready", "ready"), (True, "ready", "shutdown")])
+def test_neptune_check_rejects_conflicting_klipper_state(client, fake, connected, klippy, actual):
+    client.force_login(make_user("check_admin", ROLE_ADMIN))
+    fake.data["server_info"].update(klippy_connected=connected, klippy_state=klippy)
+    fake.data["printer_info"]["state"] = actual
+    data = {"profile_id": NEPTUNE, "host": "127.0.0.1", "port": fake.port}
+    response = client.post(reverse("printer_check"), data)
+    assert "Klipper готов" not in response.content.decode()
+    assert response.context["result"]["klippy_state"] == ("disconnected" if not connected else actual)
+    assert not any(path == "query" for path, _ in fake.calls)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("status", [base.OFFLINE, base.ERROR, base.PAUSED, base.PRINTING, base.SELF_TEST])
+def test_neptune_stale_start_forms_require_ready(client, fake, status):
+    client.force_login(make_user("operator", ROLE_OPERATOR))
+    printer = make_printer(port=fake.port, profile_id=NEPTUNE)
+    write_state(printer.pk, {"status": status})
+    client.post(reverse("printer_start", args=[printer.pk]), {"filename": "test.gcode", "confirm": "1"})
+    client.post(reverse("printer_upload", args=[printer.pk]), {
+        "file": SimpleUploadedFile("test.gcode", b"PRINT_START\n"), "start": "on", "confirm_warnings": "1"
+    })
+    assert not fake.uploads and not any(path == "/printer/print/start" for path, _ in fake.calls)
+    page = client.get(reverse("printer_detail", args=[printer.pk]), {"tab": "files"})
+    assert 'name="start" disabled' in page.content.decode()
+
+
+@pytest.mark.django_db
+def test_neptune_disconnect_during_file_check_prevents_start_without_spool(client, fake, monkeypatch):
+    client.force_login(make_user("operator", ROLE_OPERATOR))
+    printer = make_printer(port=fake.port, profile_id=NEPTUNE)
+    write_state(printer.pk, {"status": base.READY})
+
+    def disconnect(self, filename):
+        write_state(printer.pk, base.offline_state())
+        return "PRINT_START\n", ""
+
+    monkeypatch.setattr(MoonrakerClient, "read_head_tail", disconnect)
+    client.post(reverse("printer_start", args=[printer.pk]), {"filename": "test.gcode"})
+    assert not fake.calls
+
+
+@pytest.mark.django_db
+def test_neptune_light_and_commands_on_lost_connection(client, fake):
+    client.force_login(make_user("operator", ROLE_OPERATOR))
+    printer = make_printer(port=fake.port, profile_id=NEPTUNE, light_hint=True)
+    write_state(printer.pk, base.offline_state())
+    for mode in ("on", "off"):
+        client.post(reverse("printer_light", args=[printer.pk, mode]))
+    for action in ("pause", "resume", "cancel"):
+        client.post(reverse("printer_command", args=[printer.pk, action]))
+    assert not fake.calls
+    assert view_state(printer, read_state(printer.pk)).get("light") is None
+    for url in (reverse("dashboard"), reverse("printer_live", args=[printer.pk])):
+        page = client.get(url).content.decode()
+        assert "Включить свет" not in page and "Выключить свет" not in page
+
+
+def test_neptune_disabled_sensor_and_missing_light_are_not_faults():
+    printer = Printer(profile_id=NEPTUNE, light_hint=True)
+    profile = printer.profile
+    for state in ("standby", "paused", "complete"):
+        s = normalize({
+            "print_stats": {"state": state},
+            profile.objects["filament_sensor"]: {"filament_detected": False, "enabled": False},
+            profile.light_object: {},
+        }, profile=profile)
+        assert s["filament"] == {"present": False, "enabled": False}
+        assert not s["faults"] and not view_state(printer, s)["filament_warning"]
+        assert view_state(printer, s)["light"] is None
 
 
 @pytest.mark.django_db
@@ -994,6 +1070,7 @@ def test_rights_for_commands(client, fake):
     make_user("anna", ROLE_MANAGER)
     make_user("sergey", ROLE_OPERATOR)
     p = make_printer(port=fake.port)
+    write_state(p.pk, {"status": base.PRINTING})
     login(client, "anna")
     assert client.post(reverse("printer_command", args=[p.pk, "pause"])).status_code == 403
     assert client.get(reverse("printer_add")).status_code == 403
@@ -1637,6 +1714,9 @@ def test_failed_cancel_shows_klipper_error_and_heating_idle(client, fake):
 
     # Подменяем обработчик отмены: так ответил реальный Q1 Pro, когда CANCEL_PRINT упал на «Move out of range».
     fake.command_override = bad_request
+    write_state(p.pk, {"status": base.PRINTING, "console": ["!! Move out of range: 120.000 120.000 299.786 [0.000]"]})
+    login(client, "sergey")
+    response = client.post(reverse("printer_command", args=[p.pk, "cancel"]))
     write_state(
         p.pk,
         {
@@ -1648,9 +1728,7 @@ def test_failed_cancel_shows_klipper_error_and_heating_idle(client, fake):
             "console": ["File selected", "!! Move out of range: 120.000 120.000 299.786 [0.000]"],
         },
     )
-    login(client, "sergey")
-    resp = client.post(reverse("printer_command", args=[p.pk, "cancel"]), follow=True)
-    html = resp.content.decode()
+    html = client.get(response.url).content.decode()
     assert "принтер отклонил команду" in html and "Klipper: Move out of range" in html
     assert "Макрос отмены на принтере не выполнился до конца" in html
     assert "Нагрев включён без печати" in html and "камера 50 °C" in html

@@ -1,7 +1,7 @@
 import json
 import re
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 from django.contrib import messages
 from django.core.cache import cache
@@ -24,7 +24,7 @@ from .forms import PrinterForm, UploadForm
 from .gcode_check import check_gcode, read_head_tail
 from .models import Printer, PrinterFault, PrintJob
 from .profiles import get_profile, manufacturers
-from .state import read_state, read_states, view_state, write_state
+from .state import light_available, read_state, read_states, view_state, write_state
 
 FILTERS = [
     ("all", "Все принтеры", "--ink3"),
@@ -328,6 +328,11 @@ COMMANDS = {
     "heaters_off": ("heaters_off", "Нагреватели выключены.", audit.Action.HEATERS_OFF),
 }
 ALWAYS_AVAILABLE = {"heaters_off"}  # стандартные команды Klipper, в профиле не описываются
+PRINT_COMMAND_STATES = {
+    "pause": (base.PRINTING,),
+    "resume": (base.PAUSED,),
+    "cancel": (base.PRINTING, base.PAUSED),
+}
 
 
 def _klipper_error(printer):
@@ -344,6 +349,11 @@ def command(request, pk, action):
     if action not in COMMANDS or not (action in ALWAYS_AVAILABLE or printer.can(action)):
         messages.error(request, "Эта модель не поддерживает команду.")
         return _redirect_back(request, printer)
+    if action in PRINT_COMMAND_STATES and printer.profile.driver == "moonraker":
+        status = (read_state(pk) or {}).get("status")
+        if status not in PRINT_COMMAND_STATES[action]:
+            messages.error(request, "Состояние принтера изменилось. Проверьте задание перед командой.")
+            return _redirect_back(request, printer)
     method, ok_text, audit_action = COMMANDS[action]
     try:
         getattr(client_for(printer), method)()
@@ -369,8 +379,8 @@ def command(request, pk, action):
 @require_POST
 def light(request, pk, mode):
     printer = get_object_or_404(Printer, pk=pk)
-    if mode not in ("on", "off") or not printer.can("light"):
-        messages.error(request, "У этой модели нет управления светом.")
+    if mode not in ("on", "off") or not light_available(printer, read_state(pk)):
+        messages.error(request, "Управление светом сейчас недоступно.")
         return _redirect_back(request, printer)
     try:
         client_for(printer).set_light(mode == "on")
@@ -380,7 +390,7 @@ def light(request, pk, mode):
         audit.log(request, audit.Action.PRINTER_LIGHT, target=printer.name, on=mode == "on")
         # Состояние в кэше обновит коллектор; отражаем сразу, чтобы кнопка не «мигала».
         state = read_state(printer.pk)
-        if state:
+        if state and light_available(printer, state):
             state["light"] = mode == "on"
             write_state(printer.pk, state)
         # Для моделей без живого статуса света (K1C) живая телеметрия этот кэш почти сразу
@@ -449,21 +459,30 @@ def _state_blocks_start(printer):
         return "Принтер занят: идёт печать."
     if state["status"] == base.OFFLINE:
         return "Нет связи с принтером."
+    if state["status"] != base.READY:
+        return "Запуск доступен только в состоянии «Готов»."
     return ""
+
+
+def _check_launch(printer):
+    blocked = _state_blocks_start(printer)
+    if blocked or PrintStockRun.objects.filter(printer=printer, state="active").exists():
+        raise ValidationError(blocked or "Принтер занят: идёт печать.")
 
 
 @contextmanager
 def _launch_material(printer, spool_id):
+    if spool_id and not re.fullmatch(r"[1-9][0-9]{0,17}", spool_id):
+        raise ValidationError("Выберите катушку со склада.")
+    # Чтение G-code могло занять несколько секунд. Проверяем и при запуске с текущей катушкой.
     if not spool_id:
+        printer.refresh_from_db(fields=["awaiting_removal"])
+        _check_launch(printer)
         yield
         return
-    if not re.fullmatch(r"[1-9][0-9]{0,17}", spool_id):
-        raise ValidationError("Выберите катушку со склада.")
     with transaction.atomic():
         locked = Printer.objects.select_for_update().get(pk=printer.pk)
-        blocked = _state_blocks_start(locked)
-        if blocked or PrintStockRun.objects.filter(printer=locked, state="active").exists():
-            raise ValidationError(blocked or "Принтер занят: идёт печать.")
+        _check_launch(locked)
         spool = Spool.objects.select_for_update().filter(pk=spool_id).first()
         if not spool or spool.remaining_g <= 0 or spool.item.is_archived:
             raise ValidationError("Катушка недоступна или закончилась. Выберите другую.")
@@ -579,7 +598,10 @@ def upload(request, pk):
                     cache.set(key, {"sent": sent, "total": total}, timeout=600)
 
             try:
-                with _launch_material(printer, request.POST.get("spool", "") if start_now else ""):
+                launch = (
+                    _launch_material(printer, request.POST.get("spool", "")) if start_now else nullcontext()
+                )
+                with launch:
                     client_for(printer).upload(f, f.name, start=start_now, progress=progress)
             except ValidationError as e:
                 messages.error(request, " ".join(e.messages))

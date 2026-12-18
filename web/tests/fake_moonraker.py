@@ -30,6 +30,7 @@ class FakeMoonraker:
             None  # подмена ответа на /printer/print/cancel  # путь → bytes, для /server/files/gcodes/<путь>
         )
         self.ws_clients = []
+        self.subscribe_override = None
         self.loop = None
         self.port = None
         self._runner = None
@@ -122,6 +123,9 @@ class FakeMoonraker:
                 result = self.data["server_info"]
             elif method == "printer.objects.subscribe":
                 self.calls.append(("subscribe", sorted(data["params"]["objects"])))
+                if self.subscribe_override:
+                    await self.subscribe_override(ws, data)
+                    continue
                 result = {"eventtime": 1.0, "status": self.status}
             else:
                 result = {}

@@ -94,6 +94,13 @@ def _pair(obj):
     return [round(float(obj.get("temperature") or 0), 1), round(float(obj.get("target") or 0), 1)]
 
 
+def _klippy_state(server):
+    # Moonraker может ещё отдавать предыдущее ready при потере связи с Klipper.
+    if server.get("klippy_connected") is False:
+        return "disconnected"
+    return server.get("klippy_state") or "unknown"
+
+
 def normalize(status, meta=None, profile=None, connected=True, now=None):
     """Состояние Moonraker (слитые ответы subscribe/notify) → единая модель состояния."""
     now = now or time.time()
@@ -115,11 +122,16 @@ def normalize(status, meta=None, profile=None, connected=True, now=None):
     if klippy in ("shutdown", "error"):
         result = base.ERROR
         message = explain(webhooks.get("state_message") or "Klipper остановлен")
-    elif klippy in ("startup", "disconnected"):
-        reason = "Klipper запускается" if klippy == "startup" else "Moonraker потерял связь с Klipper"
-        return {**base.offline_state(reason, now), "temps": temps}
+    elif klippy != "ready":
+        reason = {
+            "startup": "Klipper запускается",
+            "disconnected": "Moonraker потерял связь с Klipper",
+        }.get(klippy, "Нет данных о состоянии Klipper")
+        return base.offline_state(reason, now)
     else:
-        state = stats.get("state", "standby")
+        state = stats.get("state")
+        if state not in ("standby", "printing", "paused", "complete", "cancelled", "error"):
+            return base.offline_state("Нет данных о состоянии печати", now)
         result = {
             "printing": base.PRINTING,
             "paused": base.PAUSED,
@@ -153,8 +165,10 @@ def normalize(status, meta=None, profile=None, connected=True, now=None):
         }
 
     light = None
-    if profile and profile.light_object and isinstance(status.get(profile.light_object), dict):
-        light = float(status[profile.light_object].get("value") or 0) > 0
+    if profile and profile.light_object:
+        value = (status.get(profile.light_object) or {}).get("value")
+        if isinstance(value, (int, float)) and math.isfinite(value):
+            light = value > 0
 
     # Датчик обрыва нити (profile.objects.filament_sensor, Klipper filament_switch_sensor) —
     # не останавливает печать сам, просто предупреждаем: принтер может считать, что печатает,
@@ -184,6 +198,7 @@ def normalize(status, meta=None, profile=None, connected=True, now=None):
 
     return {
         "status": result,
+        "klippy_ready": klippy == "ready",
         "message": message,
         "faults": [message] if message else [],
         "filament": filament,
@@ -208,6 +223,18 @@ def job_from_history(item, clock_offset=0.0):
             grams = float(weight) * min(filament_mm / float(total_mm), 1.0)
     return {
         "external_id": str(item.get("job_id")),
+        # Уведомление и ответ /history/list могут отличаться полнотой.
+        "missing_fields": [
+            field
+            for field, value in (
+                ("filename", item.get("filename") or None),
+                ("print_duration", item.get("print_duration")),
+                ("total_duration", item.get("total_duration")),
+                ("filament_mm", item.get("filament_used")),
+                ("filament_g", grams),
+            )
+            if value is None
+        ],
         "filename": item.get("filename") or "",
         "status": item.get("status") or "other",
         "start_time": float(item["start_time"]) + clock_offset if item.get("start_time") else 0,
@@ -269,19 +296,23 @@ class MoonrakerClient(base.BaseClient):
         result = {
             "latency_ms": latency_ms,
             "moonraker": server.get("moonraker_version", "?"),
-            "klippy_state": server.get("klippy_state", "?"),
+            "klippy_state": _klippy_state(server),
             "klipper": "",
             "hostname": "",
             "camera": "",
             "camera_ok": False,
             "printer_state": "",
         }
-        try:
-            info = self.get("/printer/info")
-            result["klipper"] = info.get("software_version", "")
-            result["hostname"] = info.get("hostname", "")
-        except base.DriverError:
-            pass
+        if result["klippy_state"] != "disconnected":
+            try:
+                info = self.get("/printer/info") or {}
+                result["klipper"] = info.get("software_version", "")
+                result["hostname"] = info.get("hostname", "")
+                if result["klippy_state"] == "ready" and info.get("state"):
+                    result["klippy_state"] = info["state"]
+            except base.DriverError:
+                if result["klippy_state"] == "ready":
+                    result["klippy_state"] = "unknown"
         if result["klippy_state"] == "ready":
             try:
                 q = self.query({"print_stats": ["state"]})
@@ -540,6 +571,9 @@ def decorate(state, console, fault_messages=None):
 class MoonrakerMonitor(base.BaseMonitor):
     """Постоянное соединение по WebSocket: подписка на состояние и события истории."""
 
+    RECHECK_SECONDS = 10
+    RPC_TIMEOUT = 10
+
     def __init__(self, *args, session=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.session = session
@@ -547,7 +581,6 @@ class MoonrakerMonitor(base.BaseMonitor):
         self.meta = {}
         self._meta_for = None
         self._ids = itertools.count(1)
-        self._pending = {}
         self.console = collections.deque(maxlen=20)
         self.faults = []
         self._catchup_tasks = set()
@@ -591,17 +624,16 @@ class MoonrakerMonitor(base.BaseMonitor):
                 return sorted(jobs, key=lambda j: float(j["end_time"]))
             start += 50
 
-    async def _call(self, ws, method, params=None):
+    async def _send(self, ws, method, params=None):
         msg_id = next(self._ids)
-        fut = asyncio.get_running_loop().create_future()
-        self._pending[msg_id] = fut
         await ws.send_str(
             json.dumps({"jsonrpc": "2.0", "method": method, "params": params or {}, "id": msg_id})
         )
-        return await asyncio.wait_for(fut, timeout=10)
+        return msg_id
 
     async def _refresh_meta(self):
-        filename = (self.status.get("print_stats") or {}).get("filename") or ""
+        # При повторной загрузке под тем же именем вес и время слайсера могут измениться.
+        filename = (self.status["print_stats"].get("filename") or "") if self._job_active() else ""
         if filename == self._meta_for:
             return
         self._meta_for = filename
@@ -623,36 +655,18 @@ class MoonrakerMonitor(base.BaseMonitor):
 
         ws_url = f"ws://{self.host}:{self.port}/websocket"
         async with self.session.ws_connect(ws_url, headers=self._headers(), heartbeat=20) as ws:
-            reader = asyncio.create_task(self._reader(ws, on_state, on_job))
             history_poll = asyncio.create_task(self._poll_history(on_job))
             try:
-                await self._subscribe(ws, on_state)
-                await reader
+                await self._reader(ws, on_state, on_job)
             finally:
-                reader.cancel()
-                history_poll.cancel()
-                for fut in self._pending.values():
-                    fut.cancel()
-                self._pending.clear()
-                for task in self._catchup_tasks:
+                tasks = [history_poll, *self._catchup_tasks]
+                for task in tasks:
                     task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
                 self._catchup_tasks.clear()
             if ws.exception():
                 raise ws.exception()
         raise aiohttp.ClientConnectionError("Соединение закрыто принтером")
-
-    async def _subscribe(self, ws, on_state):
-        server = await self._call(ws, "server.info")
-        if server.get("klippy_state") != "ready":
-            self.status = {"webhooks": {"state": server.get("klippy_state", "startup"), "state_message": ""}}
-            await self._emit_state(on_state)
-            return  # дождёмся notify_klippy_ready
-        result = await self._call(
-            ws, "printer.objects.subscribe", {"objects": subscribe_objects(self.profile)}
-        )
-        self.status = result.get("status", {})
-        await self._refresh_meta()
-        await self._emit_state(on_state)
 
     async def _emit_state(self, on_state):
         state = decorate(normalize(self.status, self.meta, self.profile), self.console, self.faults)
@@ -673,28 +687,75 @@ class MoonrakerMonitor(base.BaseMonitor):
     async def _reader(self, ws, on_state, on_job):
         import aiohttp
 
-        async for msg in ws:
-            if msg.type != aiohttp.WSMsgType.TEXT:
-                if msg.type in (aiohttp.WSMsgType.ERROR, aiohttp.WSMsgType.CLOSED):
-                    return
+        # Ответы и уведомления применяются строго в порядке WebSocket. После разрыва
+        # старый ID недействителен, изменения объектов ждут нового полного снимка.
+        loop = asyncio.get_running_loop()
+        info_id = await self._send(ws, "server.info")
+        subscribe_id = None
+        deadline = loop.time() + self.RPC_TIMEOUT
+        subscribed = False
+        while True:
+            try:
+                async with asyncio.timeout_at(deadline):
+                    msg = await ws.receive()
+            except TimeoutError:
+                if info_id or subscribe_id:
+                    raise base.DriverError("Moonraker не ответил при подписке") from None
+                # Уведомления о потере и восстановлении Klipper могут не прийти.
+                info_id = await self._send(ws, "server.info")
+                deadline = loop.time() + self.RPC_TIMEOUT
                 continue
+            if msg.type != aiohttp.WSMsgType.TEXT:
+                return
             data = json.loads(msg.data)
-            if "id" in data and data["id"] in self._pending:
-                fut = self._pending.pop(data["id"])
+            if "id" in data:
+                request_id = data["id"]
+                if request_id is None or request_id not in (info_id, subscribe_id):
+                    continue
                 if "error" in data:
-                    fut.set_exception(base.DriverError(str(data["error"])))
+                    raise base.DriverError(str(data["error"]))
+                result = data.get("result") or {}
+                if request_id == info_id:
+                    info_id = None
+                    klippy = _klippy_state(result)
+                    if klippy == "ready" and subscribed:
+                        deadline = loop.time() + self.RECHECK_SECONDS
+                        continue
+                    if klippy == "ready":
+                        subscribe_id = await self._send(
+                            ws, "printer.objects.subscribe", {"objects": subscribe_objects(self.profile)}
+                        )
+                        deadline = loop.time() + self.RPC_TIMEOUT
+                        continue
+                    if subscribed and self._job_active():
+                        self._spawn_catchup(on_job)
+                    subscribed = False
+                    self.status = {"webhooks": {"state": klippy}}
+                    await self._refresh_meta()
                 else:
-                    fut.set_result(data.get("result") or {})
+                    subscribe_id = None
+                    self.status = result.get("status") or {}
+                    if not (self.status.get("webhooks") or {}).get("state"):
+                        self.status = {"webhooks": {"state": "unknown"}}
+                    subscribed = self.status["webhooks"]["state"] == "ready" and bool(
+                        (self.status.get("print_stats") or {}).get("state")
+                    )
+                    await self._refresh_meta()
+                deadline = loop.time() + self.RECHECK_SECONDS
+                await self._emit_state(on_state)
                 continue
             method = data.get("method")
             params = data.get("params") or []
-            if method == "notify_status_update" and params:
+            if method == "notify_status_update" and params and subscribed:
                 was_active = self._job_active()
                 for name, diff in params[0].items():
                     self.status.setdefault(name, {}).update(diff)
+                if self.status["webhooks"]["state"] != "ready":
+                    subscribed = False
+                    deadline = loop.time() + self.RECHECK_SECONDS
                 await self._refresh_meta()
                 await self._emit_state(on_state)
-                if was_active and not self._job_active():
+                if was_active and (not subscribed or not self._job_active()):
                     self._spawn_catchup(on_job)
             elif method == "notify_gcode_response" and params:
                 for line in str(params[0]).splitlines():
@@ -707,10 +768,20 @@ class MoonrakerMonitor(base.BaseMonitor):
                             self.faults.append(line.strip())
                 await self._emit_state(on_state)
             elif method == "notify_klippy_ready":
-                asyncio.create_task(self._subscribe(ws, on_state))
+                if not subscribe_id:
+                    subscribed = False
+                    info_id = await self._send(ws, "server.info")
+                    deadline = loop.time() + self.RPC_TIMEOUT
             elif method in ("notify_klippy_shutdown", "notify_klippy_disconnected"):
+                if subscribed and self._job_active():
+                    self._spawn_catchup(on_job)
+                info_id = subscribe_id = None
+                subscribed = False
+                deadline = loop.time() + self.RECHECK_SECONDS
                 state = "shutdown" if method.endswith("shutdown") else "disconnected"
-                self.status.setdefault("webhooks", {})["state"] = state
+                self.status = {"webhooks": {"state": state}}
+                self._meta_for = None
+                self.meta = {}
                 await self._emit_state(on_state)
             elif method == "notify_history_changed" and params:
                 event = params[0]

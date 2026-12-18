@@ -316,6 +316,19 @@ def test_shortage_keeps_explicit_review_without_clamping(setup):
     assert setup.spool.remaining_g == 1000
 
 
+def test_replayed_failure_does_not_count_terminal_seconds_again_after_shortage(setup):
+    observe(setup.printer_id, state(0, extruded=1, estimate=100))
+    Spool.objects.filter(pk=setup.spool_id).update(remaining_g=5)
+    job = end_job(setup, "cancelled", 10)
+    assert finish(job).state == "pending"
+    assert finish(job).state == "pending"
+    assert not StockMovement.objects.exists()
+    Spool.objects.filter(pk=setup.spool_id).update(remaining_g=1000)
+    run = finish(job)
+    assert run.active_seconds == 10 and run.consumed_g == 10
+    assert StockMovement.objects.get().quantity == -10
+
+
 def test_failed_order_still_reserves_material_for_retry(setup):
     item = OrderItem.objects.create(
         order=make_order(), name="Корпус", quantity=2, plastic=setup.spool.item, unit_weight_g=50

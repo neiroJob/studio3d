@@ -63,7 +63,7 @@
     {% csrf_token %}<h2>Загрузить G-code на принтер</h2>
     <div class="row">
       <input type="file" name="file" accept=".gcode,.gco,.g,.3mf" required>
-      <label class="check"><input type="checkbox" name="start"> Сразу запустить печать</label>
+      <label class="check"><input type="checkbox" name="start"{% if state.status != "ready" %} disabled{% endif %}> Сразу запустить печать</label>
       <span class="spacer"></span><button class="btn pri" type="submit">Загрузить</button>
     </div>
     <div class="upload-warn" hidden>
@@ -85,7 +85,7 @@
     <p class="hint" style="margin:6px 0 10px">Принтер сам создаёт такой файл, если питание пропало во время печати (не проверено на реальном сценарии — предположение по памяти проекта). Если печать действительно обрывалась из-за потери питания, можно попробовать запустить его как обычный файл.</p>
     <form class="inline" method="post" action="{% url 'printer_start' printer.pk %}" data-busy="Печать ставится…" onsubmit="return confirm('Запустить восстановление печати на {{ printer.name|escapejs }}? Убедитесь, что стол и положение модели не нарушены.')">{% csrf_token %}
       <input type="hidden" name="filename" value="{{ recovery_file }}"><input type="hidden" name="next" value="?tab=files">
-      <button class="btn warn">Восстановить печать</button></form>
+      <button class="btn warn"{% if state.status != "ready" %} disabled{% endif %}>Восстановить печать</button></form>
   </div>
   {% endif %}
   <div class="panel">

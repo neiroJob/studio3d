@@ -254,6 +254,8 @@ def finish(job, *, timing_uncertain=False):
     elif "посреди" not in run.issue:
         if run.last_printing and run.last_elapsed is not None:
             run.active_seconds += max(0, min(job.print_duration - run.last_elapsed, 60))
+            # При нехватке остатка повтор истории повторяет списание, но не последний интервал.
+            run.last_elapsed = max(run.last_elapsed, job.print_duration)
         amount = weight * Decimal(str(min(run.active_seconds / run.estimated_seconds, 1)))
         _consume(run, amount.quantize(Decimal("0.01")))
     run.save()

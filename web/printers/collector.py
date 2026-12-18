@@ -61,6 +61,9 @@ def _save_job(printer_id, job, live):
     ):
         # Запоздавшая резервная оценка не должна понизить подтверждённое завершение.
         return False
+    if existing and existing.status == status and job.get("missing_fields"):
+        # При повторе не заменяем отсутствующие в сообщении показания нулями.
+        job = {**job, **{key: getattr(existing, key) for key in job["missing_fields"]}}
     saved, created = PrintJob.objects.update_or_create(
         printer=printer,
         external_id=external_id,
@@ -158,7 +161,14 @@ class PrinterWorker:
         self.connected = True
         from core.stock import observe
 
-        if state["status"] == base.PRINTING and self.last_state.get("status") not in (
+        if (
+            self.has_job_history
+            and state["status"] == base.OFFLINE
+            and self.last_state.get("status") in (base.PRINTING, base.PAUSED)
+        ):
+            # Klipper может отключиться раньше WebSocket. Не теряем снимок для сверки истории.
+            self.pending_job_check = self.last_state
+        if state["status"] in (base.PRINTING, base.PAUSED) and self.last_state.get("status") not in (
             base.PRINTING,
             base.PAUSED,
         ):
@@ -194,6 +204,13 @@ class PrinterWorker:
         await sync_to_async(write_state)(self.printer.pk, state)
 
     async def on_job(self, job, live):
+        snapshot = self.pending_job_check or self.last_state
+        if live and self.has_job_history and snapshot.get("status") in (base.PRINTING, base.PAUSED):
+            # Опрос с перекрытием повторяет и предыдущий результат. Он остаётся в истории,
+            # но не должен снова требовать снятия во время следующего задания.
+            elapsed = (snapshot.get("job") or {}).get("elapsed") or 0
+            if job["end_time"] and job["end_time"] < (snapshot.get("updated") or 0) - elapsed - 2:
+                live = False
         if not live and job.get("latest_backfill") and self.pending_job_check:
             snapshot = self.pending_job_check
             observed_at = snapshot.get("updated") or 0

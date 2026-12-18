@@ -85,6 +85,15 @@ def read_states(printer_ids):
     return {keys[k]: v for k, v in found.items()}
 
 
+def light_available(printer, state):
+    if not printer.can("light"):
+        return False
+    # У K1C свет работает по отдельному протоколу даже без Klipper.
+    if printer.profile.driver != "moonraker" or printer.profile.light_native_port:
+        return True
+    return bool(state and state.get("status") != base.OFFLINE and state.get("klippy_ready", True))
+
+
 def view_state(printer, state=None):
     """Состояние для шаблонов: единая модель + признаки из БД («ждёт снятия»)."""
     state = dict(state or base.offline_state())
@@ -164,7 +173,10 @@ def view_state(printer, state=None):
         job["filament_g_now"] = round(total_g * job["progress"]) if total_g else None
     # Модели без живого статуса света (K1C: свет только отдельной командой, не в телеметрии) —
     # последняя отправленная команда, пока принтер не скажет точнее.
-    if state.get("light") is None and printer.light_hint is not None:
+    state["light_available"] = light_available(printer, state)
+    if not state["light_available"]:
+        state["light"] = None
+    elif state.get("light") is None and printer.light_hint is not None and not printer.profile.light_object:
         state["light"] = printer.light_hint
     return state
 

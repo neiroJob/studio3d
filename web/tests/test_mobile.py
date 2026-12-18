@@ -106,6 +106,11 @@ def test_only_light_and_strict_boolean(mobile, client):
             client.post(url, {"on": "false"}, content_type="application/json", **headers).status_code == 400
         )
         driver.assert_not_called()
+        write_state(printer.pk, base.offline_state())
+        assert not client.get(reverse("mobile_fleet"), **headers).json()["printers"][0]["can_light"]
+        assert client.post(url, {"on": True}, content_type="application/json", **headers).status_code == 503
+        driver.assert_not_called()
+        write_state(printer.pk, {"status": base.READY})
         assert client.post(url, {"on": True}, content_type="application/json", **headers).status_code == 200
         driver.return_value.set_light.assert_called_once_with(True)
         assert len(driver.return_value.method_calls) == 1
