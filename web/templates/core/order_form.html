@@ -1,11 +1,59 @@
 {% extends "base.html" %}
-{% block title %}{% if order %}Заказ {{ order.number }}{% else %}Новый заказ{% endif %}{% endblock %}
-{% block heading %}{% if order %}Заказ {{ order.number }}{% else %}Новый заказ{% endif %}{% endblock %}
+{% block title %}{% if source %}Повтор заказа {{ source.number }}{% elif order %}Заказ {{ order.number }}{% else %}Новый заказ{% endif %}{% endblock %}
+{% block heading %}{% if source %}Повтор заказа {{ source.number }}{% elif order %}Заказ {{ order.number }}{% else %}Новый заказ{% endif %}{% endblock %}
 {% block content %}
-<form class="panel" method="post" novalidate style="max-width:860px">
+<form class="crm crm-editor panel" method="post" novalidate data-busy="Сохранение…" data-order-form>
   {% csrf_token %}
   {% if form.non_field_errors %}<div class="msg error" style="margin-bottom:12px">{{ form.non_field_errors|join:" " }}</div>{% endif %}
-  <h2>Основное</h2>
+  {% if source %}
+  <input type="hidden" name="confirm_repeat" value="{{ repeat_token }}">
+  <section class="crm-preview">
+    <div class="row"><h2>Повтор заказа <a href="{% url 'order_detail' source.pk %}">{{ source.number }}</a></h2>
+      <a class="small" href="{% url 'order_detail' source.pk %}?tab=files">Все файлы исходного заказа</a>
+    </div>
+    <p>{{ source.title }} · {{ source.client.name }} · {{ source.created_at|date:"d.m.Y" }}</p>
+    <div class="crm-metrics crm-pair">
+      <div><span>Прежняя цена для клиента</span><b>{{ source.price }} ₽</b></div>
+      <div><span>Прежняя себестоимость с налогом</span><b>{{ source.cost_total }} ₽</b></div>
+    </div>
+    <p class="hint">Себестоимость рассчитана по статьям затрат и налогу.{% if source.print_material_cost %} По складу на печать ушло пластика на <b>{{ source.print_material_cost }} ₽</b>. Сверьте со статьями затрат, эта сумма не прибавляется автоматически.{% endif %}</p>
+    <h3>Изделия и выбранные файлы</h3>
+    {% for item in source.items.all %}
+    <div class="crm-preview-line">
+      <div><b>{{ item.name }}</b> · {{ item.quantity }} шт. × {{ item.unit_price }} ₽
+        {% if item.plastic %}<div class="small">{{ item.plastic.name }}{% if item.plastic.is_archived %} · <strong>в архиве, выберите замену после создания</strong>{% elif item.unit_weight_g %} · {{ item.need_grams|floatformat:"-2" }} г{% endif %}</div>{% endif %}
+      </div>
+      <div class="small">
+        {% if item.print_file %}
+          Выбран в изделии · {% if item.file_missing %}<span class="overdue">Файл недоступен · {{ item.print_file.filename }}</span>
+          {% else %}<a href="{% url 'file_download' item.print_file_id %}">{{ item.print_file.filename }}</a>{% endif %}
+          · v{{ item.print_file.version }}
+        {% else %}Без файла печати{% endif %}
+      </div>
+      {% if item.last_run %}
+      <div class="crm-previous-run small">
+        {% if item.last_run != item.confirmed %}
+          <div>Последний запуск · {{ item.last_run.filename }} · версия не подтверждена</div>
+        {% endif %}
+        {% if item.confirmed %}
+          <div>Последний подтверждённый запуск · {{ item.confirmed.filename }} · {{ item.confirmed.started_at|date:"d.m.Y H:i" }}</div>
+          <div>Вложение · {{ item.confirmed.source_title }} v{{ item.confirmed.source_version }} · {{ item.confirmed.source_name }}{% if not item.confirmed.source_file_id %} (удалено){% endif %}</div>
+          {% if not item.confirmed.source_file_id or item.confirmed.source_file_id != item.print_file_id %}
+          <strong class="overdue">Файл запуска отличается от выбранного. В новый заказ перейдёт только то, что выбрано в изделии.</strong>
+          {% endif %}
+        {% endif %}
+      </div>
+      {% endif %}
+    </div>
+    {% empty %}<p class="muted">Изделий в исходном заказе нет. Их можно добавить после создания заказа.</p>{% endfor %}
+    <p class="small">Скопируются только версии файлов, выбранные в изделиях. Сверьте их с запусками в исходном заказе. Платежи, статьи затрат и прогресс останутся в исходном заказе.</p>
+    <p class="note">После подтверждения появится новый заказ. Если у изделия указан активный материал и задан вес, пластик попадёт в резерв. Печать не запустится.</p>
+    {% if source.client.is_archived %}<p class="msg error">Клиент в архиве. Сначала <a href="{% url 'client_detail' source.client_id %}">восстановите клиента</a>.</p>{% endif %}
+    {% if unavailable %}<p class="msg error">Заказ не создан. Восстановите недоступные файлы или выберите другую версию в исходном заказе.</p>{% endif %}
+  </section>
+  {% endif %}
+  <h2>{% if source %}Новый заказ{% else %}Основное{% endif %}</h2>
+  {% if not source and not form.client.field.queryset %}<p class="note">Нет активных клиентов. <a href="{% url 'client_create' %}">Добавить клиента</a></p>{% endif %}
   <div class="form">
     {% include "_field.html" with field=form.client %}
     {% include "_field.html" with field=form.contact %}
@@ -14,16 +62,17 @@
     {% include "_field.html" with field=form.deadline %}
     {% include "_field.html" with field=form.responsible %}
   </div>
-  <h2 style="margin-top:20px">Цена</h2>
-  <p class="hint">Себестоимость (пластик, электричество, простой, амортизация, постобработка, транспорт) вносится на вкладке «Деньги» карточки заказа. Налог входит в себестоимость.</p>
+  <h2 style="margin-top:20px">{% if source %}Цена нового заказа{% else %}Цена{% endif %}</h2>
+  {% if source %}<p class="hint">Подставлена прежняя цена. Проверьте сумму и налог перед созданием заказа.</p>{% endif %}
   <div class="form">
     {% include "_field.html" with field=form.price %}
     {% include "_field.html" with field=form.tax_percent %}
   </div>
-  {% if not order %}<p class="hint">Этапы работ копируются в заказ из общего списка автоматически. Изделия (пластик со склада, файл печати) и файлы добавляются на карточке заказа после сохранения.</p>{% endif %}
+  <p class="hint">На вкладке «Деньги» укажите затраты на пластик, электричество, простой, амортизацию, постобработку и транспорт. Налог входит в себестоимость.</p>
+  {% if not order %}<p class="hint">Этапы работ копируются из общего списка. После сохранения в карточке заказа можно добавить изделия, выбрать пластик и загрузить файлы.</p>{% endif %}
   <div class="form-actions">
-    <button class="btn pri" type="submit">Сохранить</button>
-    <a class="btn" href="{% if order %}{% url 'order_detail' order.pk %}{% else %}{% url 'orders' %}{% endif %}">Отмена</a>
+    <button class="btn pri" type="submit"{% if unavailable or source.client.is_archived %} disabled{% endif %}>{% if source %}Создать заказ{% else %}Сохранить{% endif %}</button>
+    <a class="btn" href="{% if source %}{% url 'order_detail' source.pk %}{% elif order %}{% url 'order_detail' order.pk %}{% else %}{% url 'orders' %}{% endif %}">Отмена</a>
   </div>
 </form>
 {% endblock %}

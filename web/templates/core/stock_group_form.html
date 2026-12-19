@@ -2,12 +2,16 @@
 {% block title %}{% if group %}Группа «{{ group.name }}»{% else %}Новая группа{% endif %}{% endblock %}
 {% block heading %}{% if group %}Группа «{{ group.name }}»{% else %}Новая группа{% endif %}{% endblock %}
 {% block content %}
-<form class="panel" method="post" novalidate style="max-width:480px">
+<form class="panel stock-form stock-group" method="post" novalidate>
   {% csrf_token %}
-  {% if form.non_field_errors %}<div class="msg error" style="margin-bottom:12px">{{ form.non_field_errors|join:" " }}</div>{% endif %}
+  {% if form.non_field_errors %}<div class="msg error" role="alert">{{ form.non_field_errors|join:" " }}</div>{% endif %}
   <div class="form">
-    {% for field in form %}{% include "_field.html" with field=field %}{% endfor %}
+    {% for field in form %}{% include "_field.html" with field=field wide=True %}{% endfor %}
   </div>
-  <div class="form-actions"><button class="btn pri" type="submit">Сохранить</button><a class="btn" href="{% url 'stock' %}">Отмена</a></div>
+  <p class="hint">Группы с меньшим порядковым номером отображаются первыми.</p>
+  <div class="form-actions">
+    <button class="btn pri" type="submit">Сохранить</button>
+    <a class="btn" href="{% url 'stock' %}?tab=groups">Отмена</a>
+  </div>
 </form>
 {% endblock %}

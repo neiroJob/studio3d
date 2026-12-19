@@ -1,16 +1,73 @@
 """Транзакционный журнал склада. Повторные события не создают повторных списаний."""
 
+import hashlib
 import math
+import re
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
-from .models import OrderItem, StockItem
+from .models import OrderFile, OrderItem, StockItem
 from .stock_models import PrinterStockSetup, PrintStockRun, Spool, StockDocument, StockMovement
 
 ZERO = Decimal("0")
+
+
+def match_upload(setup, uploaded):
+    """Сверяем содержимое с выбранным вложением до отправки, без чтения целиком в память."""
+    if not setup or not setup.spool_id or not setup.order_item_id:
+        return {}
+    item = setup.order_item
+    attachment = item.print_file
+    if not attachment or attachment.order_id != item.order_id or not attachment.file:
+        return {}
+    try:
+        if attachment.file.size != uploaded.size:
+            return {}
+        with attachment.file.open("rb") as original:
+            digest = hashlib.file_digest(original, "sha256").hexdigest()
+        uploaded.seek(0)
+        if hashlib.file_digest(uploaded.file, "sha256").hexdigest() != digest:
+            return {}
+    except (OSError, ValueError):
+        return {}
+    finally:
+        uploaded.seek(0)
+    return {
+        "name": uploaded.name,
+        "order_item": item.pk,
+        "spool": setup.spool_id,
+        "source_file_id": attachment.pk,
+        "source_title": attachment.title,
+        "source_name": attachment.filename,
+        "source_version": attachment.version,
+        "source_sha256": digest,
+    }
+
+
+def _take_source(setup, filename, driver, elapsed):
+    """Однократная привязка сразу после загрузки с запуском. Одного имени недостаточно."""
+    sent = setup.pending_launch
+    if not sent:
+        return {}
+    setup.pending_launch = {}
+    setup.save(update_fields=["pending_launch"])
+    age = timezone.now().timestamp() - sent["sent_at"]
+    if not 0 <= age <= 120 or (elapsed or 0) > age + 5:
+        return {}
+    if (sent["order_item"], sent["spool"]) != (setup.order_item_id, setup.spool_id):
+        return {}
+    names = {sent["name"]}
+    if driver == "bambu":
+        names.add(re.sub(r"(\.gcode)?\.3mf$|\.gcode$", "", sent["name"], flags=re.IGNORECASE))
+    if filename.replace("\\", "/").rsplit("/", 1)[-1] not in names:
+        return {}
+    source = {k: v for k, v in sent.items() if k.startswith("source_")}
+    if not OrderFile.objects.filter(pk=source["source_file_id"], order_id=setup.order_item.order_id).exists():
+        source["source_file_id"] = None
+    return source
 
 
 @transaction.atomic
@@ -73,7 +130,8 @@ def move(item_id, quantity, kind, reason, user=None, spool_id=None, run=None):
         if not ZERO <= spool.remaining_g + weight <= spool.nominal_g:
             raise ValidationError("Остаток катушки должен быть между 0 и номинальным весом.")
         spool.remaining_g += weight
-        spool.save(update_fields=["remaining_g"])
+        spool.status = spool.status_for_balance()
+        spool.save(update_fields=["remaining_g", "status"])
     item.quantity += quantity
     item.save(update_fields=["quantity"])
     return StockMovement.objects.create(
@@ -109,6 +167,7 @@ def receive_spool(spool, user, opening=False):
         raise ValidationError(
             "Вес катушек превышает старый остаток. Сначала уточните единицы и остаток позиции."
         )
+    spool.status = spool.status_for_balance()
     spool.save()
     if not opening:
         # Остаток катушки уже задан, поэтому приход меняет только общий итог.
@@ -142,7 +201,9 @@ def observe(printer_id, state):
     """Снимок установки и резерв при начале, в том числе при запуске с панели принтера."""
     from printers.models import Printer
 
-    Printer.objects.select_for_update().get(pk=printer_id)
+    printer = Printer.objects.select_for_update().get(pk=printer_id)
+    if printer.is_manual:
+        return
     job = state.get("job") or {}
     if state.get("status") not in ("printing", "paused") or not job.get("filename"):
         return
@@ -177,6 +238,9 @@ def observe(printer_id, state):
         # Нельзя запускать учёт на катушке, которую оператор отправил в архив.
         if spool.item.is_archived:
             return
+        source = _take_source(
+            setup, job["filename"], printer.profile.driver if printer.profile else "", elapsed_now
+        )
         run = PrintStockRun.objects.create(
             printer_id=printer_id,
             spool=spool,
@@ -186,6 +250,7 @@ def observe(printer_id, state):
             output_item=setup.output_item,
             output_quantity=setup.output_quantity,
             price_per_g=spool.purchase_price / spool.nominal_g,
+            **source,
         )
     estimated_g = grams(job.get("filament_g_total"))
     estimated_seconds = number(job.get("estimated_seconds"))
@@ -298,6 +363,26 @@ def correct(run_id, amount, reason, user):
     if not _consume(run, amount, user, f"Коррекция {run.consumed_g} → {amount} г: {reason}"):
         raise ValidationError(run.issue)
     run.corrected = True
+    run.save()
+
+
+@transaction.atomic
+def record_manual_usage(job, setup, weight, user):
+    """Фактический вес вводится один раз для любого результата, без пересчёта по времени."""
+    run = PrintStockRun.objects.create(
+        printer=job.printer,
+        job=job,
+        spool=setup.spool,
+        order_item=setup.order_item,
+        output_item=setup.output_item,
+        output_quantity=setup.output_quantity,
+        filename=job.filename,
+        started_at=job.started_at,
+        price_per_g=setup.spool.purchase_price / setup.spool.nominal_g,
+        state="pending",
+    )
+    if not _consume(run, weight, user):
+        raise ValidationError(run.issue)
     run.save()
 
 

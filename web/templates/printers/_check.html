@@ -1,5 +1,5 @@
 {% if error %}
-<div class="result bad"><b>Связи нет.</b> {{ error }}</div>
+<div class="result bad"><b>{% if profile %}Связи нет.{% else %}Проверка не выполнена.{% endif %}</b> {{ error }}</div>
 {% else %}
 <div class="result {% if result.moonraker and result.klippy_state != 'ready' %}bad{% else %}ok{% endif %}"{% if hours is not None %} data-fill-hours="{{ hours|stringformat:'s' }}"{% endif %}>
   <b>{% if result.moonraker and result.klippy_state != 'ready' %}Moonraker отвечает, Klipper не готов.{% else %}Связь есть.{% endif %}</b> Ответ за {{ result.latency_ms }} мс.
@@ -7,8 +7,12 @@
     {% if result.moonraker %}<dt>Moonraker</dt><dd>{{ result.moonraker }}</dd>{% elif result.protocol %}<dt>Протокол</dt><dd>{{ result.protocol }}</dd>{% endif %}
     {% if result.klipper %}<dt>Прошивка</dt><dd>{{ result.klipper }}</dd>{% endif %}
     <dt>Состояние</dt><dd>{% if result.klippy_state == "ready" %}Klipper готов{% elif result.klippy_state %}Klipper: {{ result.klippy_state }}{% endif %}{% if result.printer_state %}{% if result.klippy_state %}, {% endif %}печать: {{ result.printer_state }}{% endif %}</dd>
-    <dt>Камера</dt><dd>{% if result.camera %}{% if result.camera_ok %}найдена{% else %}не отвечает{% endif %} <span class="muted small">(из профиля модели)</span>{% else %}нет в профиле{% endif %}</dd>
-    <dt>Наработка по истории</dt><dd>{% if hours is not None %}{{ hours }} ч печати — подставлено в поле ниже{% else %}история недоступна{% endif %}</dd>
+    <dt>Камера</dt><dd>{% if result.camera %}
+      {% if profile.camera_type == "webrtc_iframe" %}{% if result.camera_ok %}страница доступна, видео не проверялось{% else %}страница не отвечает{% endif %}
+      {% elif result.camera_ok %}получен снимок{% else %}не удалось получить снимок{% endif %}
+      <span class="muted small">(из профиля модели)</span>
+      {% elif profile.has_snapshot or profile.page_url %}есть в профиле, связь с камерой не проверялась{% else %}нет в профиле{% endif %}</dd>
+    <dt>Наработка по истории</dt><dd>{% if hours is not None %}{{ hours }} ч печати<span data-hours-note></span>{% else %}история недоступна{% endif %}</dd>
   </dl>
 </div>
 {% endif %}

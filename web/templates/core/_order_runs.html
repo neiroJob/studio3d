@@ -1,0 +1,17 @@
+{% if line.stock_runs.all %}
+<details class="order-runs">
+  <summary>Фактические запуски · {{ line.stock_runs.all|length }}</summary>
+  {% for run in line.stock_runs.all %}
+    <div class="small">
+      <strong>{{ run.printer.name }}</strong> · {{ run.started_at|date:"d.m.Y H:i" }} ·
+      {% if run.job %}{{ run.job.get_status_display }}{% if run.job.quality %} · {{ run.job.get_quality_display }}{% endif %}
+      {% else %}{{ run.get_state_display }}{% endif %}
+      <div>{{ run.filename }}</div>
+      {% if run.source_version %}
+        {% if run.source_file_id %}<a href="{% url 'file_download' run.source_file_id %}">{% endif %}{{ run.source_title }} · v{{ run.source_version }} · {{ run.source_name }}{% if run.source_file_id %}</a>{% else %} (вложение удалено){% endif %}
+      {% else %}<span class="muted">Версия вложения не подтверждена.</span>{% endif %}
+      {% if run.state == "settled" %}<div>Расход пластика · {{ run.consumed_g }} г · {{ run.material_cost }} ₽</div>{% endif %}
+    </div>
+  {% endfor %}
+</details>
+{% endif %}

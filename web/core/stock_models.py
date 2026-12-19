@@ -53,9 +53,22 @@ class Spool(models.Model):
     def __str__(self):
         return f"{self.code} · {self.item.name} · {self.remaining_g} г"
 
+    def status_for_balance(self, status=None):
+        state = status or self.status
+        if self.remaining_g == 0:
+            return "empty"
+        if state == "empty" or (state == "sealed" and self.remaining_g < self.nominal_g):
+            return "open"
+        return state
+
+    @property
+    def balance_label(self):
+        return dict(self._meta.get_field("status").choices)[self.status_for_balance()]
+
 
 class PrinterStockSetup(models.Model):
     printer = models.OneToOneField("printers.Printer", on_delete=models.CASCADE, related_name="stock_setup")
+    pending_launch = models.JSONField(default=dict, blank=True, editable=False)
     spool = models.OneToOneField(
         Spool,
         null=True,
@@ -103,6 +116,13 @@ class PrintStockRun(models.Model):
     )
     output_quantity = models.PositiveIntegerField(default=1)
     filename = models.CharField(max_length=500)
+    source_file = models.ForeignKey(
+        "core.OrderFile", on_delete=models.SET_NULL, null=True, blank=True, related_name="print_runs"
+    )
+    source_name = models.CharField(max_length=255, blank=True)
+    source_title = models.CharField(max_length=200, blank=True)
+    source_version = models.PositiveIntegerField(null=True, blank=True)
+    source_sha256 = models.CharField(max_length=64, blank=True)
     started_at = models.DateTimeField()
     estimated_g = models.DecimalField(
         "Вес из слайсера, г", max_digits=10, decimal_places=2, null=True, blank=True

@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import maintenance, views
+from . import maintenance, manual, views
 
 urlpatterns = [
     path("settings/maintenance/", maintenance.maintenance_catalog, name="maintenance_catalog"),
@@ -25,6 +25,7 @@ urlpatterns = [
     path("printers/<int:pk>/files/delete/", views.file_delete, name="printer_file_delete"),
     path("printers/<int:pk>/files/rename/", views.file_rename, name="printer_file_rename"),
     path("printers/<int:pk>/cleared/", views.plate_cleared, name="printer_cleared"),
+    path("printers/<int:pk>/manual/", manual.manual_entry, name="printer_manual"),
     path("printers/<int:pk>/maintenance/", maintenance.maintenance, name="printer_maintenance"),
     path("printers/<int:pk>/light/<str:mode>/", views.light, name="printer_light"),
     path("printers/<int:pk>/<str:action>/", views.command, name="printer_command"),

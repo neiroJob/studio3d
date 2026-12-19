@@ -22,6 +22,7 @@
     document.querySelectorAll("[data-theme-toggle]").forEach(function (b) {
       b.innerHTML = labels[theme];
       b.title = titles[theme];
+      b.setAttribute("aria-label", titles[theme] + ". Сменить тему");
     });
   }
   document.addEventListener("click", function (e) {
@@ -37,10 +38,6 @@
       const show = input.type === "password";
       input.type = show ? "text" : "password";
       passBtn.textContent = show ? "скрыть" : "показать";
-    }
-    if (e.target.closest("[data-menu]")) document.body.classList.toggle("nav-open");
-    else if (document.body.classList.contains("nav-open") && !e.target.closest(".side")) {
-      document.body.classList.remove("nav-open");
     }
     const openDlg = e.target.closest("[data-open-dialog]");
     if (openDlg) {
@@ -83,6 +80,32 @@
     menu.style.left = "auto";
     menu.style.right = window.innerWidth - r.right + "px";
   }, true);
+})();
+
+// На телефоне открытое меню блокирует нажатия и переход фокуса к командам под ним.
+(() => {
+  const toggle = document.querySelector("[data-menu]");
+  const side = document.getElementById("site-nav");
+  if (!side || !toggle) return;
+  const page = document.querySelector(".mainwrap");
+  const mobile = window.matchMedia("(max-width: 860px)");
+  const currentLink = side.querySelector(".nav .on");
+  if (currentLink) currentLink.setAttribute("aria-current", "page");
+  function show(open) {
+    const wasOpen = document.body.classList.contains("nav-open");
+    document.body.classList.toggle("nav-open", open);
+    toggle.setAttribute("aria-expanded", String(open));
+    page.inert = open;
+    if (open) side.querySelector("[data-nav-close]").focus();
+    else if (wasOpen && mobile.matches) toggle.focus();
+  }
+  toggle.addEventListener("click", () => show(true));
+  document.querySelectorAll("[data-nav-close]").forEach(b => b.addEventListener("click", () => show(false)));
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && document.body.classList.contains("nav-open")) show(false);
+  });
+  mobile.addEventListener("change", () => show(false));
+  window.addEventListener("pageshow", () => show(false));
 })();
 
 // Превью камер: обновление раз в N секунд, только когда вкладка видна.
@@ -166,69 +189,6 @@
   form.addEventListener("input", update);
   form.addEventListener("change", update);
   update();
-})();
-
-// Форма принтера: производитель → модель; порт и мощность из профиля; наработка из проверки связи.
-(function () {
-  function setup() {
-    const man = document.getElementById("f-man");
-    const dataEl = document.getElementById("profiles-data");
-    if (!man || !dataEl) return;
-    const data = JSON.parse(dataEl.textContent);
-    const model = document.getElementById(man.dataset.modelsFor);
-    const selected = model.value;
-    let byId = {};
-    Object.keys(data).forEach(function (m) {
-      man.add(new Option(m, m));
-      data[m].forEach(function (p) { byId[p.id] = Object.assign({ man: m }, p); });
-    });
-    function fillModels(keep) {
-      const list = data[man.value] || [];
-      model.innerHTML = "";
-      model.add(new Option(man.value ? "Выберите" : "Сначала производитель", ""));
-      list.forEach(function (p) { model.add(new Option(p.model + (p.verified ? "" : " (не проверено)"), p.id)); });
-      model.disabled = !man.value;
-      if (keep) model.value = keep;
-    }
-    function applyProfile() {
-      const p = byId[model.value];
-      if (!p) return;
-      const port = document.getElementById("id_port");
-      const power = document.getElementById("id_power_w");
-      if (port) port.placeholder = String(p.port);
-      if (power && !power.value && p.power_w) power.value = p.power_w;
-      applyKeyLabel(p);
-    }
-    // У Bambu Lab вместо API-ключа Moonraker — код доступа с экрана принтера.
-    function applyKeyLabel(p) {
-      const key = document.getElementById("id_api_key");
-      if (!key) return;
-      const wrap = key.closest(".field");
-      const label = wrap && wrap.querySelector("label");
-      const help = wrap && wrap.querySelector(".helptext");
-      if (!wrap.dataset.defLabel) {
-        wrap.dataset.defLabel = label ? label.textContent : "";
-        wrap.dataset.defHelp = help ? help.textContent : "";
-      }
-      const bambu = p.driver === "bambu";
-      if (label) label.textContent = bambu ? "Код доступа" : wrap.dataset.defLabel;
-      if (help) help.textContent = bambu
-        ? "Код доступа с экрана принтера (Настройки → Сеть). На принтере должны быть включены «Только локальная сеть» и «Режим разработчика»."
-        : wrap.dataset.defHelp;
-    }
-    if (selected && byId[selected]) man.value = byId[selected].man;
-    else if (Object.keys(data).length === 1) man.value = Object.keys(data)[0];
-    fillModels(selected);
-    applyProfile();
-    man.addEventListener("change", function () { fillModels(""); });
-    model.addEventListener("change", applyProfile);
-  }
-  document.addEventListener("DOMContentLoaded", setup);
-  document.addEventListener("htmx:afterSwap", function (e) {
-    const box = e.target.querySelector("[data-fill-hours]");
-    const field = document.getElementById("id_print_hours_base");
-    if (box && field && !field.value) field.value = box.dataset.fillHours.replace(",", ".");
-  });
 })();
 
 // Загрузка G-code: прогресс «браузер → сервер» по событиям XHR, затем «сервер → принтер» опросом.

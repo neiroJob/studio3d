@@ -33,7 +33,7 @@ def _ts(value):
 @sync_to_async
 def load_printers():
     close_old_connections()
-    return list(Printer.objects.filter(enabled=True))
+    return list(Printer.objects.filter(enabled=True).exclude(profile_id="manual"))
 
 
 @sync_to_async
@@ -84,9 +84,12 @@ def _save_job(printer_id, job, live):
     from core.stock import finish
 
     finish(saved, timing_uncertain=bool(job.get("estimated_terminal")))
-    if live and status == PrintJob.Status.COMPLETED and not saved.quality and not printer.jobs.filter(
-        ended_at__gt=saved.ended_at
-    ).exists():
+    if (
+        live
+        and status == PrintJob.Status.COMPLETED
+        and not saved.quality
+        and not printer.jobs.filter(ended_at__gt=saved.ended_at).exists()
+    ):
         from core.stock_models import PrintStockRun
 
         if not PrintStockRun.objects.filter(job=saved, removed_at__isnull=False).exists():
@@ -285,9 +288,9 @@ class PrinterWorker:
                         delay = 5
                     log.info("%s: нет связи (%s), повтор через %s с", self.printer.name, e, delay)
                     self.connected = False
-                    if (
-                        self.last_state.get("job")
-                        and self.last_state.get("status") in (base.PRINTING, base.PAUSED)
+                    if self.last_state.get("job") and self.last_state.get("status") in (
+                        base.PRINTING,
+                        base.PAUSED,
                     ):
                         self.pending_job_check = self.last_state
                     self.last_state = base.offline_state(updated=time.time())

@@ -509,18 +509,10 @@ class OrderItem(models.Model):
 
     @property
     def remaining_grams(self):
-        """Резерв: пластик на ещё не напечатанные штуки. Напечатанные уже списаны со склада."""
+        """Потребность зависит от числа принятых штук. Расход включает также брак и отходы."""
         if self.plastic_id is None:
             return Decimal("0")
-        if not self.pk:
-            return self.need_grams
-        success = sum(
-            self.stock_runs.filter(job__status="completed", state="settled").values_list(
-                "consumed_g", flat=True
-            ),
-            Decimal("0"),
-        )
-        return max(self.need_grams - max(success, self.unit_weight_g * self.printed), Decimal("0"))
+        return self.unit_weight_g * max(0, self.quantity - self.printed)
 
     @property
     def total_time_min(self):
@@ -643,6 +635,7 @@ class OrderFile(models.Model):
     title = models.CharField("Название", max_length=200)
     version = models.PositiveIntegerField("Версия", default=1)
     file = models.FileField("Файл", upload_to="orders/%Y/%m/")
+    original_name = models.CharField("Исходное имя файла", max_length=255, blank=True)
     comment = models.CharField("Комментарий", max_length=255, blank=True)
     uploaded_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
@@ -656,6 +649,10 @@ class OrderFile(models.Model):
 
     def __str__(self):
         return f"{self.title} v{self.version}"
+
+    @property
+    def filename(self):
+        return self.original_name or self.file.name.rsplit("/", 1)[-1]
 
 
 class OrderEvent(models.Model):
@@ -713,6 +710,7 @@ class AuditLog(models.Model):
         FILE_DELETE = "file_delete", "Файл удалён с принтера"
         FILE_RENAME = "file_rename", "Файл переименован на принтере"
         PLATE_CLEARED = "plate_cleared", "Изделие снято"
+        MANUAL_PRINT = "manual_print", "Печать записана вручную"
         PRINTER_LIGHT = "printer_light", "Свет принтера"
         HEATERS_OFF = "heaters_off", "Нагрев выключен"
         STOCK_GROUP_CREATE = "stock_group_create", "Группа склада создана"

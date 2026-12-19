@@ -26,6 +26,7 @@ ERROR = "error"
 FINISHED = "finished"  # завершено, ждёт снятия — признак хранится в БД
 MAINTENANCE = "maintenance"  # обслуживание — появится на этапе ТО
 SELF_TEST = "self_test"
+MANUAL = "manual"
 
 STATUS_LABELS = {
     OFFLINE: "Нет связи",
@@ -36,6 +37,7 @@ STATUS_LABELS = {
     FINISHED: "Ждёт снятия",
     MAINTENANCE: "Обслуживание",
     SELF_TEST: "Самопроверка",
+    MANUAL: "Ручной учёт",
 }
 
 _IGNORED_DASHBOARD_FAULT = re.compile(r"^\s*(?://\s*)?Unknown command\b", re.IGNORECASE)

@@ -2,25 +2,29 @@
 {% block title %}{{ order.number }} {{ order.title }}{% endblock %}
 {% block heading %}{{ order.number }} · {{ order.title }}{% endblock %}
 {% block content %}
-<div class="stack">
+<div class="stack crm">
   <div class="panel">
     <div class="crm-head">
-      <div style="flex:1;min-width:240px">
+      <div class="crm-summary">
+        <b class="crm-compact-title">{{ order.title }}</b>
         <div class="row" style="margin-bottom:8px">
           <span class="pill c" style="--c:var({{ order.status.color }})">{{ order.status.name }}</span>
           {% if order.is_overdue %}<span class="pill overdue">просрочен</span>{% endif %}
           <span class="spacer"></span>
-          {% if full %}<a class="btn" href="{% url 'order_edit' order.pk %}">Изменить</a>{% endif %}
+          {% if full %}
+          <a class="btn" href="{% url 'order_edit' order.pk %}">Изменить</a>
+          <a class="btn pri" href="{% url 'order_create' %}?repeat={{ order.pk }}">Повторить заказ</a>
+          {% endif %}
         </div>
-        <div class="steps">
+        <div class="steps" aria-label="Изменить статус заказа">
           {% for s in stepper %}
-          <form method="post" action="{% url 'order_status' order.pk %}">{% csrf_token %}
+          <form method="post" action="{% url 'order_status' order.pk %}"{% if s.status.is_final %} data-confirm="Закрыть заказ {{ order.number }} со статусом «{{ s.status.name }}»?"{% endif %}>{% csrf_token %}
             <input type="hidden" name="status" value="{{ s.status.pk }}">
             <button class="step {{ s.state }}" type="submit"{% if s.state == 'cur' %} disabled{% endif %}>{{ s.status.name }}</button>
           </form>
           {% endfor %}
           {% for s in side_statuses %}
-          <form method="post" action="{% url 'order_status' order.pk %}">{% csrf_token %}
+          <form method="post" action="{% url 'order_status' order.pk %}"{% if s.is_final %} data-confirm="Закрыть заказ {{ order.number }} со статусом «{{ s.name }}»?"{% endif %}>{% csrf_token %}
             <input type="hidden" name="status" value="{{ s.pk }}">
             <button class="step{% if s.pk == order.status_id %} cur{% endif %}" type="submit"{% if s.pk == order.status_id %} disabled{% endif %}>{{ s.name }}</button>
           </form>
@@ -28,10 +32,10 @@
         </div>
         {% if order.description %}<p style="margin:12px 0 0">{{ order.description|linebreaksbr }}</p>{% endif %}
       </div>
-      <dl class="kv" style="min-width:240px">
+      <dl class="kv">
         {% if full %}
         <dt>Клиент</dt><dd><a href="{% url 'client_detail' order.client_id %}">{{ order.client.name }}</a></dd>
-        {% if order.contact %}<dt>Контакт</dt><dd>{{ order.contact.name }}{% if order.contact.phone %}, {{ order.contact.phone }}{% endif %}</dd>{% endif %}
+        {% if order.contact %}<dt>Контакт</dt><dd>{{ order.contact.name }}{% if order.contact.phone %}, <a href="tel:{{ order.contact.phone }}">{{ order.contact.phone }}</a>{% endif %}</dd>{% endif %}
         {% endif %}
         <dt>Срок</dt><dd{% if order.is_overdue %} class="overdue"{% endif %}>{{ order.deadline|date:"d.m.Y"|default:"—" }}</dd>
         <dt>Ответственный</dt><dd>{% if order.responsible %}{{ order.responsible.first_name|default:order.responsible.username }}{% else %}—{% endif %}</dd>
@@ -39,11 +43,7 @@
       </dl>
     </div>
     {% if full %}
-    <div class="strip">
-      <div style="flex:1;min-width:120px;border-right:1px solid var(--line);padding:12px 16px"><b>{{ order.price }} ₽</b><span>Цена</span></div>
-      <div style="flex:1;min-width:120px;border-right:1px solid var(--line);padding:12px 16px"><b>{{ order.paid }} ₽</b><span>Оплачено</span></div>
-      <div style="flex:1;min-width:120px;padding:12px 16px"><b{% if order.rest > 0 %} class="overdue"{% endif %}>{{ order.rest }} ₽</b><span>К оплате</span></div>
-    </div>
+    <div class="crm-metrics crm-triple"><div><b>{{ order.price }} ₽</b><span>Цена</span></div><div><b>{{ order.paid }} ₽</b><span>Оплачено</span></div><div><b{% if order.rest > 0 %} class="overdue"{% endif %}>{{ order.rest }} ₽</b><span>К оплате</span></div></div>
     {% endif %}
   </div>
 
@@ -58,52 +58,75 @@
 
       {% if tab == 'items' %}
       {% if full %}<div class="row" style="margin-bottom:12px"><span class="spacer"></span><a class="btn pri" href="{% url 'item_create' order.pk %}">Добавить изделие</a></div>{% endif %}
-      <div class="tbl-wrap"><table>
-        <tr><th>Изделие</th><th>Пластик</th><th class="num">Кол-во</th><th class="num">Расход и время</th><th>Напечатано</th>{% if full %}<th class="num">Цена за шт.</th><th class="num">Сумма</th><th></th>{% endif %}</tr>
-        {% for i in order.items.all %}
-        <tr>
-          <td><b>{{ i.name }}</b>{% if i.print_file %}<div class="muted"><a href="{% url 'file_download' i.print_file.pk %}">{{ i.print_file.title }}</a> v{{ i.print_file.version }}</div>{% endif %}</td>
-          <td>
-            {% if i.plastic %}{{ i.plastic.name }}<div class="muted">остаток {{ i.plastic.quantity|floatformat:"-2" }} {{ i.plastic.unit }}{% if i.plastic.is_low %} · <span class="pill c" style="--c:var(--err)">мало</span>{% endif %}</div>
-            {% if i.shortage_grams > 0 %}<div class="overdue">не хватает {{ i.shortage_grams|floatformat:"-1" }} г</div>{% endif %}
-            {% else %}<span class="muted">—</span>{% endif %}
-          </td>
-          <td class="num">{{ i.quantity }}</td>
-          <td class="num">
-            {% if i.unit_weight_g %}{{ i.need_grams|floatformat:"-1" }} г{% else %}—{% endif %}
-            <div class="muted">{% if i.unit_time_min %}{{ i.total_time_min }} мин{% else %}время не задано{% endif %}</div>
-          </td>
-          <td>
-            <div class="bar" style="margin-bottom:4px"><i style="width:{{ i.progress_percent }}%"></i></div>
-            <form class="inline-edit" method="post" action="{% url 'item_printed' i.pk %}">{% csrf_token %}
-              <input type="number" name="printed" min="0" max="{{ i.quantity }}" value="{{ i.printed }}" aria-label="Напечатано"> из {{ i.quantity }}
-              <button class="btn sm" type="submit">OK</button>
-            </form>
-          </td>
+      {% for i in order.items.all %}
+      <article class="crm-item">
+        <div class="row">
+          <h3>{{ i.name }}</h3>
+          <span class="pill">{{ i.quantity }} шт.</span>
           {% if full %}
-          <td class="num">{{ i.unit_price }}</td>
-          <td class="num">{{ i.total }}</td>
-          <td class="num">
+          <span class="spacer"></span>
+          <div class="crm-item-actions">
             <a class="btn sm" href="{% url 'item_edit' i.pk %}">Изменить</a>
-            <form class="inline" method="post" action="{% url 'item_delete' i.pk %}">{% csrf_token %}<button class="btn sm warn" type="submit">Удалить</button></form>
-          </td>
+            <form class="inline" method="post" action="{% url 'item_delete' i.pk %}" data-confirm="Удалить изделие «{{ i.name }}» из заказа?">{% csrf_token %}<button class="btn sm warn" type="submit">Удалить</button></form>
+          </div>
           {% endif %}
-        </tr>
-        {% empty %}<tr><td colspan="{% if full %}8{% else %}5{% endif %}" class="muted">Изделий пока нет.</td></tr>{% endfor %}
-        {% if full and order.items.all %}<tr class="sum-row"><td colspan="6">Итого по изделиям</td><td class="num">{{ items_total }}</td><td></td></tr>{% endif %}
-      </table></div>
+        </div>
+        {% if i.print_file %}
+        <div class="small">Файл изделия · <a href="{% url 'file_download' i.print_file.pk %}">{{ i.print_file.title }}</a> v{{ i.print_file.version }}
+          {% if full and i.print_file.title != i.print_file.filename %} · {{ i.print_file.filename }}{% endif %}
+        </div>
+        {% endif %}
+        <div class="crm-specs">
+          <div>
+            <span class="crm-label">Пластик</span>
+            {% if i.plastic %}{{ i.plastic.name }}
+              <div class="muted small">остаток {{ i.plastic.quantity|floatformat:"-2" }} {{ i.plastic.unit }}{% if i.plastic.is_low %} · <span class="pill c" style="--c:var(--err)">мало</span>{% endif %}</div>
+              {% with missing=i.shortage_grams %}{% if missing > 0 %}<div class="overdue">не хватает {{ missing|floatformat:"-1" }} г</div>{% endif %}{% endwith %}
+            {% else %}—{% endif %}
+          </div>
+          <div>
+            <span class="crm-label">Расход и время</span>
+            {% if i.unit_weight_g %}{{ i.need_grams|floatformat:"-1" }} г{% else %}—{% endif %}
+            {% if i.plastic_id and i.unit_weight_g and not order.status.is_final %}
+              <div class="small">Ещё нужно · {{ i.remaining_grams|floatformat:"-2" }} г</div>
+            {% endif %}
+            {% if i.stock_accounted_g %}<div class="small">Списано за печати · {{ i.stock_accounted_g|floatformat:"-2" }} г</div>{% endif %}
+            <div class="muted small">{% if i.unit_time_min %}{{ i.total_time_min }} мин{% else %}время не задано{% endif %}</div>
+          </div>
+          {% if full %}
+          <div>
+            <span class="crm-label">Сумма</span>
+            {{ i.total }} ₽
+            <div class="muted small">{{ i.unit_price }} ₽ за шт.</div>
+          </div>
+          {% endif %}
+          <div class="crm-progress">
+            <label class="crm-label" for="printed-{{ i.pk }}">Напечатано</label>
+            <form class="inline-edit" method="post" action="{% url 'item_printed' i.pk %}">{% csrf_token %}
+              <input type="hidden" name="expected_printed" value="{{ i.printed }}">
+              <input id="printed-{{ i.pk }}" type="number" name="printed" min="0" max="{{ i.quantity }}" value="{{ i.printed }}" required>
+              <span>из {{ i.quantity }}</span>
+              <button class="btn sm" type="submit" aria-label="Сохранить количество для изделия {{ i.name }}">ОК</button>
+            </form>
+            <div class="bar"><i style="width:{{ i.progress_percent }}%"></i></div>
+          </div>
+        </div>
+        {% if full %}{% include 'core/_order_runs.html' with line=i %}{% endif %}
+      </article>
+      {% empty %}<p class="muted">Изделий пока нет.</p>{% endfor %}
+      {% if full and order.items.all %}<div class="row crm-total">Итого по изделиям<span class="spacer"></span><b>{{ items_total }} ₽</b></div>{% endif %}
 
       {% elif tab == 'files' %}
       <div class="row" style="margin-bottom:12px"><span class="spacer"></span><a class="btn pri" href="{% url 'file_add' order.pk %}">Загрузить файл</a></div>
-      <div class="tbl-wrap"><table>
-        <tr><th>Файл</th><th>Версия</th><th>Загружен</th><th>Комментарий</th>{% if full %}<th></th>{% endif %}</tr>
+      <div class="tbl-wrap crm-table crm-compact"><table>
+        <thead><tr><th>Файл</th><th>Версия</th><th>Загружен</th><th>Комментарий</th>{% if full %}<th></th>{% endif %}</tr></thead>
         {% for group in file_groups %}{% for f in group %}
         <tr{% if not forloop.first %} class="off"{% endif %}>
-          <td>{% if forloop.first %}<b>{% endif %}<a href="{% url 'file_download' f.pk %}">{{ f.title }}</a>{% if forloop.first %}</b>{% endif %}</td>
-          <td>v{{ f.version }}{% if forloop.first %} <span class="pill acc">актуальная</span>{% endif %}</td>
-          <td>{{ f.created_at|date:"d.m.Y H:i" }}</td>
-          <td>{{ f.comment }}</td>
-          {% if full %}<td class="num"><form class="inline" method="post" action="{% url 'file_delete' f.pk %}">{% csrf_token %}<button class="btn sm warn" type="submit">Удалить</button></form></td>{% endif %}
+          <td class="crm-primary">{% if forloop.first %}<b>{% endif %}<a href="{% url 'file_download' f.pk %}">{{ f.title }}</a>{% if forloop.first %}</b>{% endif %}{% if full and f.title != f.filename %}<div class="small">{{ f.filename }}</div>{% endif %}</td>
+          <td data-label="Версия"><span>v{{ f.version }}{% if forloop.first %} <span class="pill acc">актуальная</span>{% endif %}</span></td>
+          <td data-label="Загружен">{{ f.created_at|date:"d.m.Y H:i" }}</td>
+          <td data-label="Комментарий">{{ f.comment|default:"—" }}</td>
+          {% if full %}<td class="num"><form class="inline" method="post" data-confirm="Удалить файл «{{ f.title }}» версии {{ f.version }}?" action="{% url 'file_delete' f.pk %}">{% csrf_token %}<button class="btn sm warn" type="submit">Удалить</button></form></td>{% endif %}
         </tr>
         {% endfor %}{% empty %}<tr><td colspan="{% if full %}5{% else %}4{% endif %}" class="muted">Файлов нет. Повторная загрузка с тем же названием сохраняется как новая версия.</td></tr>{% endfor %}
       </table></div>
@@ -125,27 +148,27 @@
 
       {% else %}
       <div class="row" style="margin-bottom:8px"><h2 style="margin:0">Платежи</h2><span class="spacer"></span><a class="btn sm" href="{% url 'payment_add' order.pk %}">Добавить платёж</a></div>
-      <div class="tbl-wrap"><table>
-        <tr><th>Дата</th><th>Способ</th><th>Документ</th><th class="num">Сумма</th><th></th></tr>
+      <div class="tbl-wrap crm-table crm-compact"><table>
+        <thead><tr><th>Дата</th><th>Способ</th><th>Документ</th><th class="num">Сумма, ₽</th><th></th></tr></thead>
         {% for p in order.payments.all %}
         <tr>
-          <td>{{ p.date|date:"d.m.Y" }}</td><td>{{ p.get_method_display }}</td><td>{{ p.document|default:"—" }}</td><td class="num">{{ p.amount }}</td>
-          <td class="num"><form class="inline" method="post" action="{% url 'payment_delete' p.pk %}">{% csrf_token %}<button class="btn sm warn" type="submit">Удалить</button></form></td>
+          <td class="crm-primary">{{ p.date|date:"d.m.Y" }}</td><td data-label="Способ">{{ p.get_method_display }}</td><td data-label="Документ">{{ p.document|default:"—" }}</td><td class="num" data-label="Сумма, ₽">{{ p.amount }}</td>
+          <td class="num"><form class="inline" method="post" data-confirm="Удалить платёж на {{ p.amount }} ₽?" action="{% url 'payment_delete' p.pk %}">{% csrf_token %}<button class="btn sm warn" type="submit">Удалить</button></form></td>
         </tr>
         {% empty %}<tr><td colspan="5" class="muted">Платежей нет.</td></tr>{% endfor %}
         <tr class="sum-row"><td colspan="3">Оплачено из {{ order.price }} ₽</td><td class="num">{{ order.paid }}</td><td></td></tr>
       </table></div>
 
       <div class="row" style="margin:20px 0 8px"><h2 style="margin:0">Себестоимость</h2><span class="spacer"></span><a class="btn sm" href="{% url 'cost_add' order.pk %}">Добавить статью</a></div>
-      <div class="tbl-wrap"><table>
-        <tr><th>Статья</th><th>Комментарий</th><th class="num">Сумма</th><th></th></tr>
+      <div class="tbl-wrap crm-table crm-compact"><table>
+        <thead><tr><th>Статья</th><th>Комментарий</th><th class="num">Сумма, ₽</th><th></th></tr></thead>
         {% for c in order.cost_lines.all %}
         <tr>
-          <td>{{ c.get_kind_display }}</td><td>{{ c.note|default:"—" }}</td><td class="num">{{ c.amount }}</td>
-          <td class="num"><form class="inline" method="post" action="{% url 'cost_delete' c.pk %}">{% csrf_token %}<button class="btn sm warn" type="submit">Удалить</button></form></td>
+          <td class="crm-primary">{{ c.get_kind_display }}</td><td data-label="Комментарий">{{ c.note|default:"—" }}</td><td class="num" data-label="Сумма, ₽">{{ c.amount }}</td>
+          <td class="num"><form class="inline" method="post" data-confirm="Удалить статью «{{ c.get_kind_display }}» на {{ c.amount }} ₽?" action="{% url 'cost_delete' c.pk %}">{% csrf_token %}<button class="btn sm warn" type="submit">Удалить</button></form></td>
         </tr>
         {% empty %}<tr><td colspan="4" class="muted">Статей пока нет.</td></tr>{% endfor %}
-        <tr><td>Налог ({{ order.tax_percent }}%)</td><td></td><td class="num">{{ order.tax_amount }}</td><td></td></tr>
+        <tr class="sum-row"><td>Налог ({{ order.tax_percent }}%)</td><td></td><td class="num">{{ order.tax_amount }}</td><td></td></tr>
         <tr class="sum-row"><td colspan="2">Себестоимость</td><td class="num">{{ order.cost_total }}</td><td></td></tr>
         <tr class="sum-row"><td colspan="2">Маржа{% if order.margin_percent is not None %} ({{ order.margin_percent }}%){% endif %}</td><td class="num{% if order.margin < 0 %} overdue{% endif %}">{{ order.margin }}</td><td></td></tr>
       </table></div>
@@ -158,7 +181,7 @@
         {% for c in order.checklist.all %}
         <li>
           <form class="inline" method="post" action="{% url 'checklist_toggle' c.pk %}">{% csrf_token %}
-            <button class="btn sm" type="submit" aria-pressed="{{ c.done|yesno:'true,false' }}">{% if c.done %}☑{% else %}☐{% endif %}</button>
+            <button class="btn sm" type="submit" aria-label="{{ c.title }}" aria-pressed="{{ c.done|yesno:'true,false' }}">{% if c.done %}☑{% else %}☐{% endif %}</button>
           </form>
           {% if c.done %}<s class="muted">{{ c.title }}</s>{% else %}{{ c.title }}{% endif %}
         </li>

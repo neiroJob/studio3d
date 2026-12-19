@@ -1,25 +1,237 @@
 {% extends "base.html" %}
-{% block title %}Склад{% endblock %}{% block heading %}Склад{% endblock %}
+{% block title %}Склад{% endblock %}
+{% block heading %}Склад{% endblock %}
 {% block content %}
-<div class="row" style="margin-bottom:14px"><b>Материалы и изделия · один склад</b><span class="spacer"></span>
-{% if "stock_income" in rights %}<a class="btn" href="{% url 'stock_group_create' %}">Добавить группу</a><a class="btn" href="{% url 'stock_item_create' %}">Добавить позицию</a><a class="btn pri" href="{% url 'stock_spool_add' %}">Приход катушки</a>{% endif %}
-<a class="btn" href="{% url 'stock_operation' %}">Документ склада</a></div>
-<div class="tabs"><a href="?tab=balances" class="{% if tab == 'balances' %}on{% endif %}">Остатки</a><a href="?tab=spools" class="{% if tab == 'spools' %}on{% endif %}">Катушки</a><a href="?tab=documents" class="{% if tab == 'documents' %}on{% endif %}">Документы</a><a href="?tab=prints" class="{% if tab == 'prints' %}on{% endif %}">Учёт печатей</a><a href="?tab=reorder" class="{% if tab == 'reorder' %}on{% endif %}">Пополнение</a><a href="?tab=groups" class="{% if tab == 'groups' %}on{% endif %}">Группы</a></div>
-{% if tab == 'spools' %}
-<div class="panel"><h2>Катушки: штуки и вес без тары</h2><div class="tbl-wrap"><table><tr><th>Катушка / материал</th><th>Номинал</th><th>Осталось</th><th>Тара</th><th>Закупка</th><th>Место</th><th></th></tr>
-{% for s in spools %}<tr><td><b>{{ s.code }}</b><br>{{ s.item.name }}</td><td>{{ s.nominal_g }} г</td><td>{{ s.remaining_g }} г</td><td>{{ s.tare_g }} г</td><td>{{ s.purchase_price }} ₽</td><td>{{ s.location|default:"—" }} · {{ s.get_status_display }}{% if s.installed_on %}<br>{{ s.installed_on.printer.name }}{% endif %}</td><td>{% if "stock_income" in rights %}<a class="btn sm" href="{% url 'stock_spool_edit' s.pk %}">Изменить</a>{% endif %}</td></tr>{% empty %}<tr><td colspan="7">Катушек нет. Для старых остатков используйте начальную регистрацию без повторного прихода.</td></tr>{% endfor %}</table></div></div>
-{% elif tab == 'documents' %}
-{% if drafts %}<div class="panel"><h2>Черновики: остатки ещё не изменены</h2>{% for d in drafts %}<div class="row"><span>#{{ d.pk }} · {{ d.get_kind_display }} · {{ d.item.name }} · {{ d.quantity }}{% if d.spool %} г · {{ d.spool.code }}{% else %} {{ d.item.unit }}{% endif %} · {{ d.reason }}</span><form method="post" action="{% url 'stock_document_post' d.pk %}">{% csrf_token %}<button class="btn">Провести</button></form></div>{% endfor %}</div>{% endif %}
-<div class="panel"><h2>Журнал движения</h2><p class="hint">Проведённые операции сохраняются. Исправление расхода печати — отдельная запись.</p><div class="tbl-wrap"><table><tr><th>Дата / автор</th><th>Операция</th><th>Позиция</th><th>Изменение</th><th>Основание</th></tr>{% for m in movements %}<tr><td>{{ m.created_at|date:"d.m.Y H:i" }}<br>{{ m.created_by|default:"Автоматически" }}</td><td>{{ m.get_kind_display }} #{{ m.pk }}</td><td>{{ m.item.name }}{% if m.spool %}<br>{{ m.spool.code }}{% endif %}</td><td>{{ m.quantity }} {{ m.unit }}</td><td>{{ m.reason }}</td></tr>{% empty %}<tr><td colspan="5">Документов пока нет.</td></tr>{% endfor %}</table></div></div>
-{% elif tab == 'prints' %}
-<div class="panel"><h2>Автоматический учёт печати</h2><p class="hint">Успех — вес всего файла из слайсера. Ошибка/отмена — доля по времени печати. Недостаточно данных — расход требует проверки.</p><div class="tbl-wrap"><table><tr><th>Печать / катушка</th><th>Оценка</th><th>Списано / стоимость</th><th>Состояние</th><th></th></tr>{% for r in runs %}<tr><td>{{ r.printer.name }}<br>{{ r.filename }}<br>{{ r.spool.code }}</td><td>{{ r.estimated_g|default_if_none:"—" }} г<br>{{ r.estimated_seconds|default_if_none:"—" }} с</td><td>{{ r.consumed_g }} г<br>{{ r.material_cost }} ₽</td><td>{{ r.get_state_display }}{% if r.issue %}<div class="msg error">{{ r.issue }}</div>{% endif %}{% if r.removed_at %}<br>Изделие снято{% endif %}</td><td>{% if can_correct and r.state != 'active' %}<a class="btn sm" href="{% url 'stock_correction' r.pk %}">Уточнить вес</a>{% endif %}</td></tr>{% empty %}<tr><td colspan="5">Перед печатью укажите катушку и изделие в карточке принтера.</td></tr>{% endfor %}</table></div>
-<h2>Настройка принтеров</h2>{% for p in printers %}<p>{{ p.name }}{% if "print_control" in rights %} · <a href="{% url 'stock_setup' p.pk %}">Катушка и выпуск</a>{% endif %}</p>{% endfor %}</div>
-{% elif tab == 'groups' %}
-<div class="panel">{% for group in groups %}<div class="row"><h2>{{ group.name }}</h2><span class="spacer"></span>{% if "stock_income" in rights %}<a class="btn sm" href="{% url 'stock_group_edit' group.pk %}">Изменить группу</a><form method="post" action="{% url 'stock_group_delete' group.pk %}">{% csrf_token %}<button class="btn sm warn">Удалить группу</button></form>{% endif %}</div>{% empty %}<p>Групп пока нет.</p>{% endfor %}</div>
-{% else %}
-<div class="panel"><h2>{% if tab == 'reorder' %}Нужно пополнить{% else %}Остатки и резервы{% endif %}</h2>
-<form method="get" class="row filters" style="margin-bottom:14px"><input type="hidden" name="tab" value="{{ tab }}"><input name="q" value="{{ query }}" placeholder="Найти позицию" aria-label="Найти позицию"><select name="group" aria-label="Группа"><option value="">Все группы</option>{% for g in groups %}<option value="{{ g.pk }}" {% if selected_group == g.pk|stringformat:"s" %}selected{% endif %}>{{ g.name }}</option>{% endfor %}</select><label class="check"><input type="checkbox" name="archive" value="1" {% if archived %}checked{% endif %}>Архив</label><button class="btn">Найти</button></form>
-<div class="tbl-wrap"><table><tr><th>Позиция</th><th class="num">В наличии</th><th class="num">Резерв</th><th class="num">Свободно</th><th>Минимум</th><th>Повторная закупка</th><th></th></tr>
-{% for row in rows %}{% with i=row.item %}<tr><td><b><a href="{% url 'stock_item_detail' i.pk %}">{{ i.name }}</a></b><br><small class="muted">{{ i.group.name }}{% if i.is_archived %} · архив{% endif %}{% if i.finished_product %} · готовое изделие{% endif %}</small><br>{{ i.note }}{% if i.spools.count %}<br>{{ i.spools.count }} шт. катушек{% endif %}</td><td class="num">{{ i.quantity }} {{ i.unit }}</td><td class="num"><a href="{% url 'stock_item_detail' i.pk %}#reserve">{{ row.reserved|floatformat:2 }} {{ i.unit }}</a></td><td class="num">{{ row.available|floatformat:2 }} {{ i.unit }}</td><td>{{ i.min_quantity|default_if_none:"—" }}{% if row.low %}<br><span class="pill c" style="--c:var(--err)">мало · пополнить</span>{% endif %}</td><td>{% if i.purchase_price %}{{ i.purchase_price }} ₽ / {{ i.purchase_quantity }} {{ i.unit }}<br>{% endif %}{{ i.supplier }}{% if i.product_url %}<br><a href="{{ i.product_url }}" target="_blank" rel="noopener noreferrer">Открыть товар ↗</a>{% endif %}</td><td>{% if "stock_income" in rights %}<a class="btn sm" href="{% url 'stock_item_edit' i.pk %}">Изменить</a><form method="post" action="{% url 'stock_item_archive' i.pk %}">{% csrf_token %}<button class="btn sm">{% if i.is_archived %}Восстановить{% else %}В архив{% endif %}</button></form>{% endif %}</td></tr>{% endwith %}{% empty %}<tr><td colspan="7">Позиций нет.</td></tr>{% endfor %}</table></div><p class="hint">Свободно = в наличии − резерв заказов и печатей. Катушки имеют индивидуальный вес, например 750 или 1000 г.</p></div>
-{% endif %}
+<div class="stock">
+  <div class="stock-head">
+    <b>Материалы и изделия · один склад</b>
+    <div class="stock-actions">
+      {% if "stock_income" in rights %}
+        <a class="btn" href="{% url 'stock_group_create' %}">Добавить группу</a>
+        <a class="btn" href="{% url 'stock_item_create' %}">Добавить позицию</a>
+        <a class="btn pri" href="{% url 'stock_spool_add' %}">Приход катушки</a>
+      {% endif %}
+      <a class="btn{% if 'stock_income' not in rights %} pri{% endif %}" href="{% url 'stock_operation' %}">Документ склада</a>
+    </div>
+  </div>
+  <nav class="tabs stock-tabs" aria-label="Разделы склада">
+    <a href="?tab=balances" {% if tab == 'balances' %}class="on" aria-current="page"{% endif %}>Остатки</a>
+    <a href="?tab=spools" {% if tab == 'spools' %}class="on" aria-current="page"{% endif %}>Катушки</a>
+    <a href="?tab=documents" {% if tab == 'documents' %}class="on" aria-current="page"{% endif %}>Документы</a>
+    <a href="?tab=prints" {% if tab == 'prints' %}class="on" aria-current="page"{% endif %}>Учёт печатей</a>
+    <a href="?tab=reorder" {% if tab == 'reorder' %}class="on" aria-current="page"{% endif %}>Пополнение</a>
+    <a href="?tab=groups" {% if tab == 'groups' %}class="on" aria-current="page"{% endif %}>Группы</a>
+  </nav>
+
+  {% if tab == 'spools' %}
+    <section class="panel">
+      <h2>Катушки · вес без тары</h2>
+      <div class="tbl-wrap">
+        <table class="stock-table">
+          <thead><tr>
+            <th>Катушка / материал</th><th class="num">Номинал</th><th class="num">Осталось</th>
+            <th class="num">Тара</th>{% if can_view_purchase %}<th class="num">Закупка</th>{% endif %}
+            <th>Место / состояние</th>{% if "stock_income" in rights %}<th>Действия</th>{% endif %}
+          </tr></thead>
+          <tbody>
+          {% for s in spools %}
+            <tr>
+              <td>
+                <b>{{ s.code }}</b><br><a href="{% url 'stock_item_detail' s.item_id %}">{{ s.item.name }}</a>
+                {% if s.item.is_archived %}<span class="pill">архив</span>{% endif %}
+              </td>
+              <td class="num" data-label="Номинал">{{ s.nominal_g }} г</td>
+              <td class="num" data-label="Осталось">
+                <strong>{{ s.remaining_g }} г</strong>
+                <meter aria-label="Остаток без тары, г" value="{{ s.remaining_g|stringformat:'s' }}" max="{{ s.nominal_g|stringformat:'s' }}"></meter>
+              </td>
+              <td class="num" data-label="Тара">{{ s.tare_g }} г</td>
+              {% if can_view_purchase %}<td class="num" data-label="Закупка">{{ s.purchase_price }} ₽</td>{% endif %}
+              <td class="stock-wide" data-label="Место / состояние">
+                {{ s.location|default:"—" }} · {{ s.balance_label }}
+                {% if s.installed_on %}<br>{{ s.installed_on.printer.name }}{% endif %}
+              </td>
+              {% if "stock_income" in rights %}
+                <td class="stock-buttons"><a class="btn sm" href="{% url 'stock_spool_edit' s.pk %}">Изменить</a></td>
+              {% endif %}
+            </tr>
+          {% empty %}
+            <tr><td class="stock-empty" colspan="7">Катушек нет. Для старых остатков используйте начальную регистрацию без повторного прихода.</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+  {% elif tab == 'documents' %}
+    {% if drafts %}
+      <section class="panel">
+        <h2>Черновики</h2>
+        <p class="hint">Остатки ещё не изменены.</p>
+        {% for d in drafts %}
+          <div class="stock-line">
+            <div>
+              <b>#{{ d.pk }} · {{ d.get_kind_display }}</b> · <a href="{% url 'stock_item_detail' d.item_id %}">{{ d.item.name }}</a>
+              · {{ d.quantity }}{% if d.spool %} г · {{ d.spool.code }}{% else %} {{ d.unit|default:d.item.unit }}{% endif %}
+              <div class="stock-meta">{{ d.reason }}</div>
+            </div>
+            {% if d.kind in postable_kinds %}
+              <form method="post" action="{% url 'stock_document_post' d.pk %}" data-busy="Проведение…">
+                {% csrf_token %}<button class="btn" type="submit">Провести</button>
+              </form>
+            {% else %}
+              <span class="stock-meta">Нет права на проведение</span>
+            {% endif %}
+          </div>
+        {% endfor %}
+      </section>
+    {% endif %}
+    <section class="panel">
+      <h2>Журнал движения</h2>
+      <p class="hint">Проведённые операции сохраняются. Исправление расхода печати — отдельная запись.</p>
+      {% include "core/stock_movements.html" %}
+    </section>
+
+  {% elif tab == 'prints' %}
+    <section class="panel">
+      <h2>Автоматический учёт печати</h2>
+      <p class="hint">При успехе списывается вес всего файла из слайсера. При ошибке или отмене — доля по времени печати. Если данных мало, расход требует проверки.</p>
+      <div class="tbl-wrap">
+        <table class="stock-table">
+          <thead><tr>
+            <th>Печать / катушка</th><th class="num">Оценка</th><th class="num">Списано{% if can_view_cost %} / стоимость{% endif %}</th>
+            <th>Состояние</th>{% if can_correct %}<th>Действия</th>{% endif %}
+          </tr></thead>
+          <tbody>
+          {% for r in runs %}
+            <tr>
+              <td>
+                <b>{{ r.printer.name }}</b> · {{ r.spool.code }}
+                <div>{{ r.filename }}</div>
+                <div class="stock-meta">{{ r.started_at|date:"d.m.Y H:i" }}</div>
+              </td>
+              <td class="num" data-label="Оценка">{{ r.estimated_g|default_if_none:"—" }} г<br>{{ r.estimated_seconds|default_if_none:"—" }} с</td>
+              <td class="num" data-label="Списано{% if can_view_cost %} / стоимость{% endif %}">
+                {{ r.consumed_g }} г{% if can_view_cost %}<br>{{ r.material_cost }} ₽{% endif %}
+              </td>
+              <td class="stock-wide" data-label="Состояние">
+                <b>{{ r.get_state_display }}</b>
+                {% if r.issue %}<div class="msg error">{{ r.issue }}</div>{% endif %}
+                {% if r.removed_at %}<br>Изделие снято{% endif %}
+              </td>
+              {% if can_correct %}
+                <td class="stock-buttons">{% if r.state != 'active' %}<a class="btn sm" href="{% url 'stock_correction' r.pk %}">Уточнить вес</a>{% endif %}</td>
+              {% endif %}
+            </tr>
+          {% empty %}
+            <tr><td class="stock-empty" colspan="5">Перед печатью укажите катушку и изделие в карточке принтера.</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <section class="panel">
+      <h2>Настройка принтеров</h2>
+      {% for p in printers %}
+        <div class="stock-line">
+          <div><b>{{ p.name }}</b>{% if p.is_manual %}<div class="stock-meta">Ручное внесение после печати</div>{% endif %}</div>
+          {% if "print_control" in rights %}<a class="btn sm" href="{% url 'stock_setup' p.pk %}">Катушка и выпуск</a>{% endif %}
+        </div>
+      {% empty %}<p class="hint">Принтеров пока нет.</p>{% endfor %}
+    </section>
+
+  {% elif tab == 'groups' %}
+    <section class="panel">
+      <h2>Группы позиций</h2>
+      {% for group in groups %}
+        <div class="stock-line">
+          <div>
+            <b>{{ group.name }}</b>
+            <div class="stock-meta">Позиций с учётом архива · {{ group.item_count }}</div>
+          </div>
+          {% if "stock_income" in rights %}
+            <div class="stock-actions">
+              <a class="btn sm" href="{% url 'stock_group_edit' group.pk %}">Изменить группу</a>
+              <form method="post" action="{% url 'stock_group_delete' group.pk %}" data-stock-confirm="Удалить группу «{{ group.name }}»?">
+                {% csrf_token %}
+                <button class="btn sm warn" type="submit"{% if group.item_count %} disabled title="Сначала перенесите все позиции"{% endif %}>Удалить группу</button>
+              </form>
+            </div>
+          {% endif %}
+        </div>
+      {% empty %}<p class="hint">Групп пока нет.</p>{% endfor %}
+      {% if groups and "stock_income" in rights %}<p class="hint">Удалить можно только пустую группу. Перенесите все её позиции, включая архивные.</p>{% endif %}
+    </section>
+
+  {% else %}
+    <section class="panel">
+      <h2>{% if tab == 'reorder' %}Нужно пополнить{% else %}Остатки и резервы{% endif %} · {{ rows|length }}{% if archived %} · архив{% endif %}</h2>
+      <form method="get" class="filters stock-filters" role="search">
+        <input type="hidden" name="tab" value="{{ tab }}">
+        <input type="search" name="q" value="{{ query }}" placeholder="Найти позицию" aria-label="Найти позицию">
+        <select name="group" aria-label="Группа">
+          <option value="">Все группы</option>
+          {% for g in groups %}<option value="{{ g.pk }}" {% if selected_group == g.pk|stringformat:"s" %}selected{% endif %}>{{ g.name }}</option>{% endfor %}
+        </select>
+        <label class="check"><input type="checkbox" name="archive" value="1" {% if archived %}checked{% endif %}>Архив</label>
+        <button class="btn" type="submit">Найти</button>
+        {% if query or selected_group or archived %}<a class="btn" href="?tab={{ tab }}">Сбросить</a>{% endif %}
+      </form>
+      <div class="tbl-wrap">
+        <table class="stock-table">
+          <thead><tr>
+            <th>Позиция</th><th class="num">В наличии</th><th class="num">Резерв</th>
+            <th class="num">Свободно</th><th class="num">Минимум</th><th>Повторная закупка</th>
+            {% if "stock_income" in rights %}<th>Действия</th>{% endif %}
+          </tr></thead>
+          <tbody>
+          {% for row in rows %}
+            {% with i=row.item %}
+              <tr>
+                <td>
+                  <b><a href="{% url 'stock_item_detail' i.pk %}">{{ i.name }}</a></b>
+                  <div class="stock-meta">
+                    {{ i.group.name }}{% if i.is_archived %} · архив{% endif %}{% if i.finished_product %} · готовое изделие{% endif %}
+                    {% if i.spools.count %} · Всего катушек {{ i.spools.count }}{% endif %}
+                  </div>
+                  {% if i.note %}<div>{{ i.note }}</div>{% endif %}
+                  {% if row.low %}<span class="pill stock-low">мало · пополнить</span>{% endif %}
+                </td>
+                <td class="num" data-label="В наличии">{{ i.quantity }} {{ i.unit }}</td>
+                <td class="num" data-label="Резерв"><a href="{% url 'stock_item_detail' i.pk %}#reserve">{{ row.reserved|floatformat:2 }} {{ i.unit }}</a></td>
+                <td class="num" data-label="Свободно"><strong>{{ row.available|floatformat:2 }} {{ i.unit }}</strong></td>
+                <td class="num" data-label="Минимум">{{ i.min_quantity|default_if_none:"—" }}{% if i.min_quantity != None %} {{ i.unit }}{% endif %}</td>
+                <td class="stock-wide" data-label="Повторная закупка">
+                  {% if can_view_purchase and i.purchase_price %}<div>{{ i.purchase_price }} ₽ / {{ i.purchase_quantity }} {{ i.unit }}</div>{% endif %}
+                  {% if i.supplier %}<div>{{ i.supplier }}</div>{% endif %}
+                  {% if i.product_url %}<a href="{{ i.product_url }}" target="_blank" rel="noopener noreferrer">Открыть товар ↗</a>{% endif %}
+                  {% if not i.supplier and not i.product_url %}{% if not can_view_purchase or not i.purchase_price %}—{% endif %}{% endif %}
+                </td>
+                {% if "stock_income" in rights %}
+                  <td class="stock-buttons">
+                    <div class="stock-actions">
+                      <a class="btn sm" href="{% url 'stock_item_edit' i.pk %}">Изменить</a>
+                      <form method="post" action="{% url 'stock_item_archive' i.pk %}">
+                        {% csrf_token %}<button class="btn sm" type="submit">{% if i.is_archived %}Восстановить{% else %}В архив{% endif %}</button>
+                      </form>
+                    </div>
+                  </td>
+                {% endif %}
+              </tr>
+            {% endwith %}
+          {% empty %}
+            <tr><td class="stock-empty" colspan="7">
+              {% if query or selected_group %}По выбранным фильтрам позиций нет. Измените запрос или сбросьте фильтры.
+              {% elif archived %}В архиве позиций нет.
+              {% elif tab == 'reorder' %}Нет позиций со свободным остатком ниже минимума.
+              {% else %}Позиций нет.{% if "stock_income" in rights %} Добавьте группу и первую позицию.{% endif %}{% endif %}
+            </td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="hint">Свободно = в наличии − резерв заказов и печатей. Катушки имеют индивидуальный вес, например 750 или 1000 г.</p>
+    </section>
+  {% endif %}
+</div>
 {% endblock %}

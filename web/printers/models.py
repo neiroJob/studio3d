@@ -10,9 +10,18 @@ from .profiles import get_profile
 
 
 class Printer(models.Model):
+    class Access(models.TextChoices):
+        FULL = "full", "Все команды профиля"
+        OPERATE = "operate", "Свет и управление текущей печатью"
+        LIGHT = "light", "Только свет"
+        OBSERVE = "observe", "Только наблюдение"
+
     name = models.CharField("Имя", max_length=100, unique=True)
     profile_id = models.CharField("Модель (профиль)", max_length=100)
-    host = models.CharField("IP-адрес", max_length=255)
+    host = models.CharField("IP-адрес", max_length=255, blank=True)
+    access_level = models.CharField(
+        "Разрешённые команды", max_length=10, choices=Access.choices, default=Access.FULL
+    )
     port = models.PositiveIntegerField(
         "Порт API", validators=[MinValueValidator(1), MaxValueValidator(65535)]
     )
@@ -71,9 +80,29 @@ class Printer(models.Model):
     def on_hours(self):
         return self.on_seconds / 3600
 
+    @property
+    def is_manual(self):
+        return self.profile_id == "manual"
+
+    @staticmethod
+    def commands(profile, level):
+        if not profile or profile.driver == "manual":
+            return frozenset()
+        available = profile.capabilities | {"heaters_off"}
+        if level == Printer.Access.FULL:
+            return available
+        if level == Printer.Access.OPERATE:
+            return available & {"pause", "resume", "cancel", "heaters_off", "light"}
+        if level == Printer.Access.LIGHT:
+            return available & {"light"}
+        return frozenset()
+
     def can(self, capability):
-        profile = self.profile
-        return bool(profile and profile.can(capability))
+        return capability in self.commands(self.profile, self.access_level)
+
+    @property
+    def allows_files(self):
+        return bool(self.profile and not self.is_manual and self.access_level == self.Access.FULL)
 
 
 class PrintJob(models.Model):

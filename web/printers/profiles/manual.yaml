@@ -1,0 +1,8 @@
+id: manual
+manufacturer: Другой
+model: Ручной учёт
+driver: manual
+verified: false
+camera:
+  type: none
+capabilities: []

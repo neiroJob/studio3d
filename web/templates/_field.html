@@ -3,12 +3,12 @@
   {% if w.input_type == "checkbox" and not w.allow_multiple_selected %}
     <label class="check">{{ field }} {{ field.label }}</label>
   {% else %}
-    <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+    <label for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required and not field.field.disabled %}<span class="required-mark" aria-hidden="true"> *</span>{% endif %}</label>
     {% if w.input_type == "password" %}
       <span class="pass-wrap">{{ field }}<button type="button" data-show-pass>показать</button></span>
     {% else %}{{ field }}{% endif %}
   {% endif %}
-  {% if field.help_text %}<span class="helptext">{{ field.help_text|safe }}</span>{% endif %}
+  {% if field.help_text %}<span class="helptext" id="{{ field.auto_id }}_helptext">{{ field.help_text|safe }}</span>{% endif %}
   {{ field.errors }}
 </div>
 {% endwith %}

@@ -1,13 +1,16 @@
-{% if not items and filter == "all" %}
+{% if not items and filter == "all" and not search %}
   <div class="stub"><b>Принтеров пока нет.</b>
     {% if "printers_manage" in rights %}<div style="margin-top:10px"><a class="btn pri" href="{% url 'printer_add' %}">Добавить принтер</a></div>
     {% else %}<br>Принтеры добавляет администратор.{% endif %}</div>
 {% else %}
-<div class="strip">{% for s in strip %}<a href="?f={{ s.key }}" class="{% if s.key == filter %}on{% endif %}"><b>{{ s.count }}</b><span><span class="dot" style="background:var({{ s.color }})"></span>{{ s.label }}</span></a>{% endfor %}</div>
-<div class="g21">
-  <div class="tiles">{% for item in items %}{% include "printers/_tile.html" %}{% empty %}<p class="muted">Нет принтеров в этом состоянии.</p>{% endfor %}</div>
+<nav class="strip printer-filters" aria-label="Состояние принтеров">{% for s in strip %}<a href="?f={{ s.key }}{% if search %}&amp;q={{ search|urlencode }}{% endif %}" {% if s.key == filter %}class="on" aria-current="page"{% endif %}><b>{{ s.count }}</b><span><span class="dot" style="background:var({{ s.color }})"></span>{{ s.label }}</span></a>{% endfor %}</nav>
+{% if attention %}<a href="#printer-attention" class="printer-jump">Требует внимания · {{ attention|length }} ↓</a>{% endif %}
+<div class="g21 printer-overview">
+  <div class="tiles">{% for item in items %}{% include "printers/_tile.html" %}{% empty %}
+    <div class="stub">{% if search %}По запросу «{{ search }}» {% if filter != "all" %}в этом состоянии {% endif %}принтеров не найдено.{% else %}Нет принтеров в этом состоянии.{% endif %} <a href="{% url 'dashboard' %}">Показать все принтеры</a></div>
+  {% endfor %}</div>
   <div class="stack">
-    <div class="panel"><h2>Требует внимания</h2>
+    <div class="panel" id="printer-attention"><h2>Требует внимания</h2>
       {% for it in attention %}
         <div class="alert"><span class="dot" style="background:var({% if it.state.faults or it.state.stock_warning or it.state.clock_warning or it.state.filament_warning %}--st-err{% elif it.state.heating_idle and it.state.status == 'ready' %}--st-pause{% else %}{{ it.state.color }}{% endif %})"></span><div><b>{{ it.printer.name }}:</b>
           {% if it.state.status == "error" %}{{ it.state.message|default:"ошибка" }}{% elif it.state.status == "finished" %}печать завершена, изделие ждёт снятия{% elif it.state.status == "paused" %}печать на паузе{% elif it.state.status == "printing" and it.state.message %}{{ it.state.message }}{% endif %}
@@ -18,7 +21,7 @@
           {% if it.state.filament_warning %}<div>{{ it.state.filament_warning }}</div>{% endif %}
           {% if it.state.awaiting_removal and it.state.status != 'finished' %}<div>Изделие ждёт снятия и оценки качества.</div>{% endif %}
           <a href="{% url 'printer_detail' it.printer.pk %}">Открыть</a></div></div>
-      {% empty %}<p class="muted small" style="margin:0">Всё в порядке.</p>{% endfor %}
+      {% empty %}<p class="muted small" style="margin:0">{% if search %}По этому запросу предупреждений нет.{% else %}Всё в порядке.{% endif %}</p>{% endfor %}
     </div>
     {% if "printers_manage" in rights %}<a class="btn" href="{% url 'printer_add' %}">Добавить принтер</a>{% endif %}
   </div>

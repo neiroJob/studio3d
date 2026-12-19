@@ -2,11 +2,15 @@
 {% block title %}{{ title }}{% endblock %}
 {% block heading %}{{ title }}{% endblock %}
 {% block content %}
-<form class="panel" method="post" novalidate style="max-width:560px"{% if multipart %} enctype="multipart/form-data"{% endif %}>
+<form class="crm crm-editor panel" method="post" novalidate data-busy="Сохранение…"{% if multipart %} enctype="multipart/form-data"{% endif %}>
   {% csrf_token %}
   {% if form.non_field_errors %}<div class="msg error" style="margin-bottom:12px">{{ form.non_field_errors|join:" " }}</div>{% endif %}
   <div class="form">
-    {% for field in form %}{% include "_field.html" with field=field %}{% endfor %}
+    {% for field in form %}
+      {% if field.name == "file" or field.name == "new_file" or field.name == "comment" or field.name == "note" or field.name == "document" %}
+        {% include "_field.html" with field=field wide=True %}
+      {% else %}{% include "_field.html" with field=field %}{% endif %}
+    {% endfor %}
   </div>
   <div class="form-actions"><button class="btn pri" type="submit">{{ submit }}</button><a class="btn" href="{{ back }}">Отмена</a></div>
 </form>

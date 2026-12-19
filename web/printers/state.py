@@ -22,6 +22,7 @@ STATUS_COLORS = {
     base.FINISHED: "--st-done",
     base.MAINTENANCE: "--st-maint",
     base.SELF_TEST: "--st-idle",
+    base.MANUAL: "--st-maint",
 }
 
 
@@ -86,7 +87,11 @@ def read_states(printer_ids):
 
 
 def light_available(printer, state):
-    if not printer.can("light"):
+    return printer.can("light") and _light_connected(printer, state)
+
+
+def _light_connected(printer, state):
+    if not printer.profile or not printer.profile.can("light"):
         return False
     # У K1C свет работает по отдельному протоколу даже без Klipper.
     if printer.profile.driver != "moonraker" or printer.profile.light_native_port:
@@ -96,6 +101,8 @@ def light_available(printer, state):
 
 def view_state(printer, state=None):
     """Состояние для шаблонов: единая модель + признаки из БД («ждёт снятия»)."""
+    if printer.is_manual:
+        state = {**base.offline_state(), "status": base.MANUAL}
     state = dict(state or base.offline_state())
     pending = []
     acknowledged_active = set()
@@ -127,7 +134,7 @@ def view_state(printer, state=None):
         if filament.get("enabled") is False and status == base.PRINTING
         else ""
     )
-    if status == base.READY and printer.awaiting_removal:
+    if status in (base.READY, base.MANUAL) and printer.awaiting_removal:
         status = base.FINISHED
     state["status"] = status
     state["stock_warning"] = ""
@@ -168,13 +175,15 @@ def view_state(printer, state=None):
         ]
     job = state.get("job")
     if job:
-        job["percent"] = round(float(job.get("progress") or 0) * 100)
+        job = state["job"] = dict(job)
+        progress = job.get("progress")
+        job["percent"] = round(float(progress) * 100) if progress is not None else None
         total_g = job.get("filament_g_total")
-        job["filament_g_now"] = round(total_g * job["progress"]) if total_g else None
+        job["filament_g_now"] = round(total_g * float(progress)) if total_g and progress is not None else None
     # Модели без живого статуса света (K1C: свет только отдельной командой, не в телеметрии) —
     # последняя отправленная команда, пока принтер не скажет точнее.
     state["light_available"] = light_available(printer, state)
-    if not state["light_available"]:
+    if not _light_connected(printer, state):
         state["light"] = None
     elif state.get("light") is None and printer.light_hint is not None and not printer.profile.light_object:
         state["light"] = printer.light_hint

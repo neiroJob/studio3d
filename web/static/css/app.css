@@ -40,14 +40,26 @@ button,input,select,textarea{font:inherit;color:inherit}
 .brand b{font-size:15px;line-height:1.2}
 .brand small{display:block;color:var(--ink3);font-size:12px}
 .nav-group{margin:10px 0 4px;padding:0 10px;color:var(--ink3);font-size:12px}
-.nav a{display:flex;justify-content:space-between;align-items:center;padding:7px 10px;border-radius:7px;text-decoration:none;color:var(--ink2)}
+.nav a{display:flex;gap:10px;align-items:center;padding:8px 10px;border-radius:7px;text-decoration:none;color:var(--ink2)}
+.nav-icon{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.nav a.nav-add{font-size:13px;padding:6px 10px 6px 38px;margin-bottom:4px}
+.nav-add::before{content:"+";font-size:18px;line-height:1;margin-left:-25px;width:15px}
+.nav-group{border-top:1px solid var(--line);padding-top:14px;font-weight:600;letter-spacing:.02em}
+.nav-shade,.nav-user,.side .nav-close{display:none}
+.required-mark{color:var(--err)}
+.panel,.stack,.field,.row>*,.grid2>*,.g21>*,.g32>*,.mainwrap>main{min-width:0}
+.panel,.msg,.brand,.side-foot,.helptext,.errorlist{overflow-wrap:anywhere}
+.field select,.field input,.field textarea{min-width:0;max-width:100%}
+.field:has(.errorlist) :is(input,textarea,select){border-color:var(--err)}
+.field input[aria-invalid=true],.field select[aria-invalid=true]{box-shadow:0 0 0 1px var(--err)}
+html{scroll-padding-top:84px}
 .nav a:hover{background:var(--panel2);color:var(--ink)}
 .nav a.on{background:var(--accent-soft);color:var(--ink);font-weight:600}
 .side-foot{margin-top:24px;padding:0 10px;font-size:12px;color:var(--ink3)}
 .mainwrap{min-width:0;display:flex;flex-direction:column}
 .top{position:sticky;top:0;z-index:20;background:var(--panel);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;padding:10px 22px}
 .top h1{font-size:18px;margin:0;font-weight:600;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.who{font-size:13px;color:var(--ink2);white-space:nowrap}
+.who{font-size:13px;color:var(--ink2);white-space:nowrap;max-width:34%;overflow:hidden;text-overflow:ellipsis}
 main{padding:22px;max-width:1360px;width:100%}
 
 /* кнопки */
@@ -205,13 +217,35 @@ tr.off td{color:var(--ink3)}
 
 @media (max-width:860px){
   .app{grid-template-columns:1fr}
-  .side{position:fixed;inset:0 auto 0 0;width:260px;z-index:40;transform:translateX(-100%);transition:transform .2s}
-  body.nav-open .side{transform:none;box-shadow:0 0 0 100vmax rgba(10,14,19,.45)}
+  .side{position:fixed;inset:0 auto 0 0;width:min(304px,90vw);height:100dvh;z-index:40;visibility:hidden;transform:translateX(-100%);transition:transform .18s;overscroll-behavior:contain}
+  .side .brand{padding-right:44px}
+  .side .nav-close{display:inline-grid;position:absolute;right:12px;top:15px;width:40px;height:40px;font-size:22px}
+  .nav a,.nav a.nav-add{min-height:44px}
+  .nav-user{display:block;color:var(--ink2);margin-bottom:6px}
+  body.nav-open{overflow:hidden}
+  body.nav-open .side{visibility:visible;transform:none;box-shadow:var(--shadow)}
+  body.nav-open .nav-shade{display:block;position:fixed;inset:0;z-index:39;background:rgba(10,14,19,.45)}
   .top .menu-btn{display:inline-grid}
   .top{padding:10px 14px}
   main{padding:16px}
   .grid2{grid-template-columns:1fr}
   .who .name{display:none}
+  .top .icon-btn,.top .btn{min-height:40px;min-width:40px}
+  .form{grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr))}
+  .form-actions .btn{white-space:normal;overflow-wrap:anywhere}
+}
+@media (max-width:600px){
+  .top{padding:8px 12px;gap:8px}
+  .top h1{font-size:16px;line-height:1.28;white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  .top .who{display:none}
+  main{padding:12px}
+  .panel{padding:13px}
+  .field input:not([type=checkbox]),.field select,.field textarea{font-size:16px}
+  .field input:not([type=checkbox]),.field select,.check,.form-actions .btn{min-height:42px}
+  .field label.check{min-height:34px}
+}
+@media (prefers-reduced-motion:reduce){
+  .side{transition:none}
 }
 
 /* CRM: степпер статусов, контакты, журнал заказа */

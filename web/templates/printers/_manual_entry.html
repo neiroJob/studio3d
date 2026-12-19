@@ -1,0 +1,24 @@
+{% if "print_plate" in rights and manual_form and not printer.awaiting_removal %}
+<section class="panel">
+  <h2>Записать печать</h2>
+  <p class="small">Укажите фактические данные. Временем окончания будет момент записи. Качество завершённой печати отметьте при снятии изделия.</p>
+  {% with cfg=manual_form.config %}
+  {% if cfg.spool_id %}
+    <p class="small">Списание с катушки <b>{{ cfg.spool }}</b>{% if cfg.output_item_id %}. После приёмки на склад поступит {{ cfg.output_item.name }} · {{ cfg.output_quantity }} шт.{% endif %}</p>
+  {% else %}
+    <p class="note">Катушка не выбрана. Запишутся только история и наработка, остатки и заказ не изменятся.</p>
+  {% endif %}
+  {% if "print_control" in rights %}<p><a href="{% url 'stock_setup' printer.pk %}">Катушка и выпуск</a></p>{% endif %}
+  {% if cfg.spool_id and "stock_writeoff" not in rights %}
+    <p class="msg error">Чтобы списать материал, нужно право на списание со склада.</p>
+  {% else %}
+    <form method="post" action="{% url 'printer_manual' printer.pk %}" data-busy="Сохраняем…">
+      {% csrf_token %}{{ manual_form.request_id }}{{ manual_form.setup }}
+      {{ manual_form.non_field_errors }}{{ manual_form.setup.errors }}{{ manual_form.request_id.errors }}
+      <div class="form">{% for field in manual_form.visible_fields %}{% include "_field.html" %}{% endfor %}</div>
+      <div class="form-actions"><button type="submit" class="btn pri">Записать в историю{% if cfg.spool_id %} и списать пластик{% endif %}</button></div>
+    </form>
+  {% endif %}
+  {% endwith %}
+</section>
+{% endif %}

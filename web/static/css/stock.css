@@ -1,0 +1,105 @@
+/* Локальная сетка склада зависит от места рядом с боковым меню. */
+.stock{container:stock / inline-size}
+.stock,.stock-form{min-width:0;overflow-wrap:anywhere}
+.stock .panel+.panel{margin-top:16px}
+.stock-head,.stock-line,.stock-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.stock-head,.stock-line{justify-content:space-between}
+.stock-head{margin-bottom:14px}
+.stock-actions{gap:8px}
+.stock-line{padding:10px 0}
+.stock-line:first-child{padding-top:0}
+.stock-line:last-child{padding-bottom:0}
+.stock-line+.stock-line{border-top:1px solid var(--line)}
+.stock-line h2{margin:0}
+.stock-line>*{min-width:0}
+.stock-meta,.stock .hint,.stock-form :is(.hint,.helptext),.stock-summary dt{font-size:13px;color:var(--ink2)}
+.stock .hint:last-child{margin-bottom:0}
+.stock-form .form+.hint{margin-top:12px}
+.stock .stock-low{margin-top:4px;color:var(--err);background:color-mix(in srgb,var(--err) 9%,var(--panel));
+  border-color:color-mix(in srgb,var(--err) 26%,var(--line));font-weight:600}
+.stock a:not(.btn,.tabs a){text-underline-offset:3px}
+.stock a:not(.btn,.tabs a):hover{color:var(--accent)}
+.stock-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;
+  margin:12px 0 0;background:var(--panel2);border-radius:8px;padding:14px}
+.stock-summary dd{margin:2px 0 0;font-size:18px;font-weight:600}
+.stock-tabs a{text-align:center}
+.stock .stock-filters{margin-bottom:14px}
+.stock-filters input[type=search],.stock-filters select{min-width:0;flex:1 1 190px;max-width:320px}
+.stock-filters .check,.stock-form .check{cursor:pointer;min-height:36px}
+.stock-filters input[type=checkbox],.stock-form input[type=checkbox]{flex:none;width:17px;height:17px;margin:0;accent-color:var(--accent)}
+.stock-table th{color:var(--ink2);background:var(--panel2)}
+.stock-table td{padding-block:13px}
+.stock-table tr:last-child td{border-bottom:0}
+.stock-table .num{white-space:nowrap}
+.stock-table .stock-buttons{width:1%;white-space:nowrap}
+.stock-buttons .stock-actions{gap:6px}
+.stock-buttons :is(form,.btn){width:100%;text-align:center}
+.stock-table .stock-empty{color:var(--ink2);padding:18px 0}
+.stock-table meter{width:74px;height:12px;display:block;margin-left:auto}
+.stock-table meter::-webkit-meter-optimum-value{background:var(--ok)}
+.stock-table meter::-moz-meter-bar{background:var(--ok)}
+.stock-form{max-width:800px}
+.stock-form.stock-group{max-width:480px}
+.stock-form .form{grid-template-columns:repeat(2,minmax(0,1fr))}
+.stock-form .field{min-width:0}
+.stock-form .field label{font-weight:500}
+.stock-form :is(.field select,.field input){min-width:0}
+.stock-form .field select:disabled{background:var(--panel2);color:var(--ink2)}
+.stock-form .form+h2{margin-top:18px;border-top:1px solid var(--line);padding-top:16px}
+.stock-form .msg{margin-bottom:12px}
+.stock-form .form-actions{padding-top:14px;border-top:1px solid var(--line)}
+.stock-form .form-actions a{margin-left:auto}
+.stock-form[data-stock-movement] .field:has(select[name=spool]:required) label::after{content:" *";color:var(--err)}
+.stock-form[aria-busy=true] button{cursor:wait;opacity:.65}
+@media (hover:hover){
+  .stock-table tbody tr:hover{background:var(--panel2)}
+}
+
+/* Подписи столбцов остаются в DOM для экранных дикторов. */
+@container stock (max-width: 930px){
+  .stock .stock-table,.stock-table tbody{display:block;width:100%}
+  .stock-table thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .stock-table tbody tr{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 12px;
+    padding:14px 0;border-top:1px solid var(--line)}
+  .stock-table tr:last-child{padding-bottom:0}
+  .stock-table tr td{padding:0;min-width:0;border:0;text-align:left}
+  .stock-table tr td:first-child,.stock-table tr td.stock-wide,.stock-table tr td.stock-buttons{grid-column:1/-1}
+  .stock-table tr td:first-child{font-size:15px}
+  .stock-movements .stock-change{grid-area:2/2}
+  .stock-table td[data-label]::before{content:attr(data-label);display:block;color:var(--ink2);font-size:13px}
+  .stock-table .num,.stock-table .stock-buttons{white-space:normal;width:auto}
+  .stock-table .stock-buttons:empty{display:none}
+  .stock-buttons :is(form,.btn){width:auto}
+  .stock-table meter{margin-left:0;max-width:100%}
+  .stock-table tr td.stock-empty{padding-block:4px}
+  .stock .stock-filters{flex-wrap:wrap}
+}
+@container stock (max-width: 650px){
+  .stock-head .stock-actions,.stock-line .stock-actions,.stock-buttons .stock-actions{
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}
+  .stock-actions .btn,.stock-actions form{width:100%}
+  .stock-actions>:only-child{grid-column:1/-1}
+  .stock .btn{font-size:14px;text-align:center;padding:9px 5px;min-height:42px;white-space:normal}
+  .stock .btn.sm{font-size:13px}
+  .stock-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;border:0}
+  .stock-tabs a{padding:10px 2px;font-size:14px;border:1px solid transparent;border-radius:7px;white-space:normal}
+  .stock-tabs a.on{background:var(--panel);border-color:var(--line);box-shadow:inset 0 -3px 0 var(--accent)}
+  .stock-table tbody tr,.stock-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .stock .stock-filters input[type=search],.stock .stock-filters select{flex:1 1 40%;min-width:0;max-width:none;width:100%}
+  .stock-filters .check{flex:1 0 auto;min-height:42px}
+  .stock-filters .btn{padding-inline:12px}
+  .stock-summary dd{font-size:16px}
+}
+@container stock (max-width: 340px){
+  .stock-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .stock .stock-actions .btn{font-size:13px}
+  .stock .stock-filters input[type=search],.stock .stock-filters select{flex-basis:100%}
+  .stock-filters .btn{padding-inline:8px}
+}
+@media (max-width:660px){
+  .stock-form .form{grid-template-columns:minmax(0,1fr)}
+  .stock-form .form-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .stock-form .form-actions .btn{width:100%;text-align:center;white-space:normal;padding:9px 6px}
+  .stock-form[data-stock-movement] .form-actions a{grid-column:1/-1}
+  .stock-form .field input:not([type=checkbox]),.stock-form .field select{font-size:16px}
+}

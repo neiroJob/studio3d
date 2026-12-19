@@ -5,7 +5,13 @@
 {% if not can_view %}
   <div class="panel">У вашей роли нет права «Видеть дашборд и камеры». Обратитесь к администратору.</div>
 {% else %}
-  <div hx-get="{% url 'printer_tiles' %}?f={{ filter }}" hx-trigger="every 3s" hx-swap="innerHTML">
+  <form class="fleet-search" role="search" method="get">
+    {% if filter != "all" %}<input type="hidden" name="f" value="{{ filter }}">{% endif %}
+    <label class="field"><input type="search" name="q" value="{{ search }}" maxlength="100" aria-label="Поиск принтера" placeholder="Имя, модель или зона"></label>
+    <button class="btn" type="submit">Найти</button>
+    {% if search %}<a href="{% url 'dashboard' %}">Сбросить</a>{% endif %}
+  </form>
+  <div hx-get="{% url 'printer_tiles' %}?f={{ filter }}{% if search %}&amp;q={{ search|urlencode }}{% endif %}" hx-trigger="every 3s" hx-swap="innerHTML">
     {% include "printers/_tiles.html" %}
   </div>
 {% endif %}

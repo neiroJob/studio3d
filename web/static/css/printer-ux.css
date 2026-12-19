@@ -1,0 +1,119 @@
+/* Настройки принтера. */
+#printer-form {max-width:880px}
+#printer-form .form {grid-template-columns:repeat(2,minmax(0,1fr))}
+#printer-form > .field {margin-top:12px}
+#printer-form .field, .printer-page .field {min-width:0}
+#printer-form select {text-overflow:ellipsis}
+#printer-form .pass-wrap input {padding-right:84px!important}
+#printer-form :is(.hint,.helptext,.muted), .printer-page :is(.hint,.muted,.kv dt) {color:var(--ink2)}
+.printer-manual-link {display:block;padding:4px 0;border:none;background:none;text-align:left;text-decoration:underline;color:var(--ink);cursor:pointer;font-size:14px}
+.printer-profile {margin-top:14px;padding:12px 14px;border:1px solid var(--line);border-radius:8px;
+  background:var(--panel2);font-size:14px}
+.printer-profile .row {justify-content:space-between}
+.printer-profile [data-verification] {font-size:13px;color:var(--ink2)}
+.printer-profile p {margin:8px 0}
+.printer-profile p:last-child {margin-bottom:0}
+.printer-profile p:empty {display:none}
+.printer-profile dl {margin-top:8px}
+#printer-form .kv dt {color:var(--ink2)}
+#printer-form [data-manual-note] {margin:12px 0 0}
+
+/* Обзор. Фильтры остаются видны при каждом обновлении плиток. */
+.fleet-search {display:flex;align-items:center;gap:12px;margin:0 0 14px}
+.fleet-search .field {flex:1;min-width:0;max-width:560px}
+.fleet-search a {color:var(--ink2);font-size:14px}
+.printer-filters a {min-width:0;padding:12px}
+.printer-filters a.on {background:var(--accent-soft)}
+.printer-jump {display:none}
+#printer-attention {scroll-margin-top:74px}
+.printer-overview, .printer-overview .stack, .printer-page, #printer-form {overflow-wrap:anywhere}
+.printer-overview > *, .printer-overview .alert > div, .printer-page .stack > *, .printer-page .row > * {min-width:0}
+.printer-tile {grid-template-columns:104px minmax(0,1fr);align-content:start;gap:10px 14px;color:var(--ink)}
+.printer-tile.err {margin:0}
+.printer-tile a {text-decoration:none}
+.printer-tile .tile-head, .printer-tile-footer {grid-column:1/-1}
+.printer-tile .tile-head > div {min-width:0}
+.printer-tile .model {color:var(--ink2)}
+.printer-tile .thumb {width:100%}
+.printer-tile .printer-placeholder {display:grid;place-items:center;padding:6px;color:var(--ink2);
+  background:var(--panel2);border:1px solid var(--line);font-size:12px;line-height:1.35;text-align:center}
+.printer-task > :first-child, .printer-tile-footer > :first-child {margin-top:0}
+.printer-tile-footer:empty, .printer-tile-footer .acts:not(:has(> *)) {display:none}
+.printer-tile .btn {max-width:100%;white-space:normal}
+.printer-tile .temps {gap:4px 14px}
+.printer-tile .acts {gap:8px}
+
+/* Карточка. При отсутствии камеры в профиле статусу отдана вся ширина. */
+.printer-caption {margin-bottom:12px;color:var(--ink2)}
+.printer-mobile-name {display:none;color:var(--ink);font-size:15px}
+.printer-manual {max-width:900px}
+.printer-manual .form {grid-template-columns:repeat(2,minmax(0,1fr))}
+.printer-page .plate-dialog h2 {font-size:18px}
+.printer-page .plate-dialog :is(select,textarea) {border:1px solid var(--line);border-radius:7px;
+  background:var(--panel);padding:8px;margin-bottom:8px}
+.printer-page .plate-dialog .check {padding:4px 0}
+.printer-page .tabs {flex-wrap:wrap}
+.printer-page .g32 > *, .printer-page .stack, .printer-page .kv dd {min-width:0}
+.printer-page .kv {grid-template-columns:fit-content(45%) minmax(0,1fr)}
+.printer-live dl + p {margin-top:8px!important}
+.printer-live dl + .bar {margin-top:12px}
+.printer-page .printer-without-camera {grid-template-columns:minmax(0,1fr)}
+.printer-without-camera .cam {aspect-ratio:auto;background:var(--panel2)}
+.printer-without-camera .cam .live {display:block;position:static;color:var(--ink2);background:none;
+  padding:10px 14px;font-size:14px}
+.printer-files input[type=file] {max-width:100%}
+.printer-file-list .file-path {white-space:normal}
+.printer-history .pill {white-space:normal}
+@media (min-width:1001px) {
+  .printer-without-camera .printer-live {grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+  .printer-without-camera .printer-live > .msg {grid-column:1/-1}
+}
+@media (max-width:1000px) {
+  .printer-mobile-name {display:block}
+  .printer-jump {display:inline-block;margin-bottom:12px;color:var(--ink2);font-size:14px}
+  .printer-page .tabs a {padding:8px 10px}
+}
+@media (max-width:760px), (min-width:861px) and (max-width:1000px) {
+  .printer-filters {display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+  .printer-filters a {padding:9px 10px}
+  .printer-filters a:nth-child(3n) {border-right:none}
+  .printer-filters a:nth-child(n+4) {border-top:1px solid var(--line)}
+  .printer-filters a:nth-child(7) {grid-column:1/-1;display:flex;align-items:center;gap:8px}
+  .printer-filters b {font-size:18px}
+  .printer-filters span {font-size:12px;line-height:1.3}
+  .printer-page .tabs a {font-size:14px}
+  .printer-page :is(.btn,.icon-btn), .printer-tile .btn {min-height:40px}
+  .printer-page a.btn, .printer-tile a.btn {display:inline-flex;align-items:center}
+  .printer-page .btn {max-width:100%;white-space:normal}
+
+  /* Все столбцы таблиц остаются на экране, включая время, результат и действия. */
+  .printer-page :is(.printer-file-list,.printer-history) thead {
+    position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  :is(.printer-file-list,.printer-history), :is(.printer-file-list,.printer-history) tbody {display:block}
+  :is(.printer-file-list,.printer-history) tbody tr {display:grid;gap:5px 10px;padding:12px 0}
+  :is(.printer-file-list,.printer-history) tbody tr + tr {border-top:1px solid var(--line)}
+  :is(.printer-file-list,.printer-history) tbody td {border:0;padding:0;min-width:0;text-align:left}
+  .printer-history td[data-label] {display:grid;grid-template-columns:100px minmax(0,1fr);gap:0 10px}
+  .printer-history td[data-label]::before {content:attr(data-label);font-size:13px;color:var(--ink2)}
+  .printer-history td[data-label] > * {grid-column:2;justify-self:start}
+  .printer-file-list tr {grid-template-columns:36px minmax(0,1fr) auto;align-items:center}
+  .printer-file-list td:first-child:not([colspan]) {grid-row:1/3}
+  .printer-file-list .file-path {max-width:none;grid-column:2/-1}
+  .printer-file-list td:nth-child(3), .printer-file-list td:nth-child(4) {color:var(--ink2);font-size:13px}
+  .printer-file-list td:last-child {grid-column:1/-1}
+  .printer-file-list summary {width:40px}
+}
+@media (max-width:580px) {
+  .fleet-search {gap:8px;margin-bottom:10px}
+  .fleet-search .btn {padding:8px 11px}
+  .fleet-search .field input[type=search] {font-size:16px}
+  #printer-form .form, .printer-manual .form {grid-template-columns:minmax(0,1fr)}
+  #printer-form .field :is(input:not([type=checkbox]),select), .printer-page .field :is(input:not([type=checkbox]),select) {font-size:16px}
+  #printer-form .kv {grid-template-columns:minmax(0,1fr);gap:0}
+  #printer-form .kv dt {margin-top:5px;font-weight:600}
+  .printer-caption .spacer {display:none}
+  .printer-caption > span:last-child {width:100%}
+  .printer-page .tabs {gap:2px}
+  .printer-page .tabs a {padding:8px}
+  .printer-tile {grid-template-columns:84px minmax(0,1fr)}
+}

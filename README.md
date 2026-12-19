@@ -228,12 +228,36 @@ automatically enable protection during a print.
 - Administrators can edit the maintenance catalog and optionally restrict each stock-consuming job to a stock group.
 - On the Files tab, choose the installed spool before starting a file or uploading with immediate start. Different jobs can use different materials under the existing one-spool-per-printer accounting model.
 
-## Automatic warehouse
+## Repeating an order
 
-Stock units use a dropdown with pieces, grams and kilograms. Use grams for filament
-and pieces for nozzles or silicone socks. Existing custom units remain available when
-editing an old item. Changing a unit does not convert existing balances, reorder levels
-or the quantity covered by a purchase price; reconcile those values first.
+With full order access, search by customer or filename as well as order number and title.
+Include closed orders if necessary. Open an order, choose **Repeat order**, and compare
+the file selected for each item with the recorded runs. Check the previous selling price,
+cost entries including tax and the separate filament cost from stock. Reconcile the latter
+with manually entered costs to avoid double counting.
+
+Confirm the new price and due date. The new order gets its own number, items and independent
+copies of the selected attachments. Payments, expenses and progress stay on the original.
+An active material and unit weight create demand. Printing requires a separate action.
+
+Run attribution requires an assigned spool and order item, a matching attachment digest
+on upload with immediate start, and a matching new job observed within two minutes.
+This compares the outgoing file with telemetry. Panel starts and files already on the
+printer can have an unknown revision even if the filename matches.
+
+## Printer permissions and manual accounting
+
+Select the firmware profile and check the connection. Limit commands to monitoring,
+light, current print controls with light, or all profile commands. Available actions
+also depend on user rights and printer state. Existing printers keep their previous permissions.
+
+For disconnected equipment choose **Other → Manual accounting**. Optionally select a spool
+and output, then enter the job name, duration in minutes, outcome and actual grams consumed.
+The entry time is the end time. A configured spool requires write-off permission. Without
+a spool, only history and print hours change. Record quality in the existing part removal
+dialog after a completed print. Manual printers send no device requests.
+
+## Automatic warehouse
 
 Stock units use a dropdown with pieces, grams and kilograms. Use grams for filament
 and pieces for nozzles or silicone socks. Existing custom units remain available when
@@ -260,6 +284,9 @@ review instead of an invented weight. Sampling precision follows printer telemet
 Unconfigured printers show a warning and do not consume unassigned stock.
 
 Finished goods are received only after **Part removed**; defective output is excluded.
+Demand follows accepted units. For two 50 g parts, rejecting the first 50 g print leaves
+700 g on a 750 g spool, 100 g reserved and 600 g available. The stock item shows both
+the reservation breakdown and the single 50 g movement.
 Events are idempotent; the legacy order progress counter does not consume material again
 for orders with automatically tracked prints. Administrators can correct total consumed
 grams with a reason; the adjustment, actor and original movement remain in the ledger.
@@ -268,7 +295,7 @@ Material cost uses the spool's price snapshot, not a later catalog price.
 Operators can write off stock, managers can receive/manage the catalog, and studio-settings
 administrators can count inventory/correct print consumption. Drafts do not change balances;
 posting rechecks current stock and reservations. Update normally with `bash update.sh` on the
-intended branch (core migrations 0014). Validate a real cycle on an idle printer after setup;
+intended branch (through core 0016 and printers 0007). Validate a real cycle on an idle printer after setup;
 development tests do not constitute physical printer acceptance or a live-server deployment.
 
 ## License

@@ -1,10 +1,74 @@
 {% extends "base.html" %}
-{% block title %}{{ item.name }}{% endblock %}{% block heading %}{{ item.name }}{% endblock %}
-{% block content %}<div class="panel"><div class="row"><h2>{{ item.group.name }}</h2><span class="spacer"></span><a class="btn" href="{% url 'stock' %}">На склад</a>{% if "stock_income" in rights %}<a class="btn" href="{% url 'stock_item_edit' item.pk %}">Изменить позицию</a>{% endif %}</div>
-<p>В наличии {{ item.quantity }} {{ item.unit }} · {{ item.note }}</p>
-<h2>Повторная закупка</h2><p>{{ item.purchase_price }} ₽ за {{ item.purchase_quantity }} {{ item.unit }} · {{ item.supplier|default:"Поставщик не указан" }}</p>{% if item.product_url %}<a href="{{ item.product_url }}" target="_blank" rel="noopener noreferrer">Открыть товар у поставщика ↗</a>{% endif %}
-<h2>Катушки</h2>{% for s in spools %}<p>{{ s.code }} · {{ s.remaining_g }} / {{ s.nominal_g }} г · тара {{ s.tare_g }} г · {{ s.location }}{% if "stock_income" in rights %} · <a href="{% url 'stock_spool_edit' s.pk %}">Изменить место и тару</a>{% endif %}</p>{% empty %}<p>Катушек нет.</p>{% endfor %}
-<h2 id="reserve">Из чего состоит резерв</h2><p class="hint">Резерв задания входит в резерв связанного заказа, повторно они не суммируются.</p>
-{% for i in orders %}<p>Изделие #{{ i.pk }} · {{ i.name }}: {{ i.remaining_grams }} г{% if "orders_full" in rights %} · <a href="{% url 'order_detail' i.order_id %}">Заказ</a>{% endif %}</p>{% endfor %}
-{% for r in runs %}<p>Печать: {{ r.printer.name }} · {{ r.filename }} · {{ r.spool.code }} · {{ r.reserved_g }} г</p>{% endfor %}
-<h2>Движение</h2><div class="tbl-wrap"><table><tr><th>Дата</th><th>Операция</th><th>Изменение</th><th>Основание / автор</th></tr>{% for m in movements %}<tr><td>{{ m.created_at|date:"d.m.Y H:i" }}</td><td>{{ m.get_kind_display }}</td><td>{{ m.quantity }} {{ m.unit }}</td><td>{{ m.reason }} · {{ m.created_by|default:"Автоматически" }}</td></tr>{% empty %}<tr><td colspan="4">Операций пока нет.</td></tr>{% endfor %}</table></div></div>{% endblock %}
+{% block title %}{{ item.name }}{% endblock %}
+{% block heading %}{{ item.name }}{% endblock %}
+{% block content %}
+<div class="stock">
+  <div class="stock-head">
+    <a class="btn" href="{% url 'stock' %}">На склад</a>
+    <div class="stock-actions">
+      {% if "stock_income" in rights %}<a class="btn" href="{% url 'stock_item_edit' item.pk %}">Изменить позицию</a>{% endif %}
+      {% if not item.is_archived %}<a class="btn pri" href="{% url 'stock_operation' %}?item={{ item.pk }}">Документ склада</a>{% endif %}
+    </div>
+  </div>
+  <section class="panel">
+    <div class="stock-meta">
+      {{ item.group.name }}{% if item.is_archived %} · архив{% endif %}{% if item.finished_product %} · готовое изделие{% endif %}
+    </div>
+    <h2>{{ item.name }} {% if low %}<span class="pill stock-low">мало · пополнить</span>{% endif %}</h2>
+    {% if item.note %}<p>{{ item.note }}</p>{% endif %}
+    <dl class="stock-summary">
+      <div><dt>В наличии</dt><dd>{{ item.quantity }} {{ item.unit }}</dd></div>
+      <div><dt>Резерв</dt><dd><a href="#reserve">{{ reserved|floatformat:2 }} {{ item.unit }}</a></dd></div>
+      <div><dt>Свободно</dt><dd>{{ available|floatformat:2 }} {{ item.unit }}</dd></div>
+      <div><dt>Минимум</dt><dd>{{ item.min_quantity|default_if_none:"—" }}{% if item.min_quantity != None %} {{ item.unit }}{% endif %}</dd></div>
+    </dl>
+  </section>
+  <section class="panel">
+    <h2>Повторная закупка</h2>
+    <div class="stock-line">
+      <span>{% if can_view_purchase %}{{ item.purchase_price }} ₽ за {{ item.purchase_quantity }} {{ item.unit }} · {% endif %}{{ item.supplier|default:"Поставщик не указан" }}</span>
+      {% if item.product_url %}<a href="{{ item.product_url }}" target="_blank" rel="noopener noreferrer">Открыть товар у поставщика ↗</a>{% endif %}
+    </div>
+  </section>
+  <section class="panel">
+    <div class="stock-line">
+      <h2>Катушки</h2>
+      {% if "stock_income" in rights and item.grams_per_unit and not item.finished_product and not item.is_archived %}
+        <a class="btn sm" href="{% url 'stock_spool_add' %}?item={{ item.pk }}">Приход катушки</a>
+      {% endif %}
+    </div>
+    {% for s in spools %}
+      <div class="stock-line">
+        <div>
+          <b>{{ s.code }}</b> · {{ s.remaining_g }} / {{ s.nominal_g }} г
+          <div class="stock-meta">Тара {{ s.tare_g }} г · {{ s.location|default:"Место не указано" }} · {{ s.balance_label }}</div>
+        </div>
+        {% if "stock_income" in rights %}<a class="btn sm" href="{% url 'stock_spool_edit' s.pk %}">Изменить место и тару</a>{% endif %}
+      </div>
+    {% empty %}<p class="hint">Катушек нет.</p>{% endfor %}
+  </section>
+  <section class="panel" id="reserve">
+    <h2>Из чего состоит резерв · {{ reserved|floatformat:2 }} {{ item.unit }}</h2>
+    <p class="hint">Резерв задания входит в резерв связанного заказа, повторно они не суммируются.</p>
+    {% for i in orders %}
+      <div class="stock-line">
+        <span>Изделие #{{ i.pk }} · {{ i.name }}
+          {% if "orders_full" in rights %} · <a href="{% url 'order_detail' i.order_id %}">Заказ</a>{% endif %}
+        </span>
+        <b>{{ i.remaining_grams }} г</b>
+      </div>
+    {% endfor %}
+    {% for r in runs %}
+      <div class="stock-line">
+        <span>Печать · {{ r.printer.name }} · {{ r.filename }} · {{ r.spool.code }}{% if r.order_item_id %} · изделие #{{ r.order_item_id }}{% endif %}</span>
+        <b>{{ r.reserved_g }} г</b>
+      </div>
+    {% endfor %}
+    {% if not orders and not runs %}<p>Активных резервов нет.</p>{% endif %}
+  </section>
+  <section class="panel">
+    <h2>Движение</h2>
+    {% include "core/stock_movements.html" %}
+  </section>
+</div>
+{% endblock %}

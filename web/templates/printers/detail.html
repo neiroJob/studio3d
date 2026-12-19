@@ -2,27 +2,41 @@
 {% block title %}{{ printer.name }}{% endblock %}
 {% block heading %}{{ printer.name }}{% endblock %}
 {% block content %}
-<div class="row" style="margin-bottom:14px"><a href="{% url 'dashboard' %}" class="small muted">← Дашборд</a><span class="spacer"></span>
-  <span class="small muted">{{ profile.title|default:printer.profile_id }} · {{ printer.host }}:{{ printer.port }} · драйвер {{ profile.driver }}{% if web_ui %} · <a href="{{ web_ui }}" target="_blank" rel="noopener">веб-интерфейс принтера</a>{% endif %}</span></div>
-<div class="tabs">
+<div class="printer-page">
+<div class="row printer-caption small"><a href="{% url 'dashboard' %}">← Дашборд</a><span class="spacer"></span>
+  <span>
+    {% if printer.name|length > 24 %}<b class="printer-mobile-name">{{ printer.name }}</b>{% endif %}
+    {% if printer.is_manual %}Ручной учёт{% else %}{{ profile.title|default:printer.profile_id }}{% endif %}{% if printer.zone %} · {{ printer.zone }}{% endif %}
+    {% if not printer.is_manual %} · {{ printer.host }}:{{ printer.port }} · драйвер {{ profile.driver }} · {% if can_control %}{{ printer.get_access_level_display }}{% else %}У вашей роли нет права управлять принтером{% endif %}{% endif %}
+    {% if web_ui %} · <a href="{{ web_ui }}" target="_blank" rel="noopener">веб-интерфейс принтера</a>{% endif %}
+  </span>
+</div>
+<nav class="tabs" aria-label="Принтер">
   <a href="?tab=now" class="{% if tab == 'now' %}on{% endif %}">Сейчас</a>
-  {% if can_control %}<a href="?tab=files" class="{% if tab == 'files' %}on{% endif %}">Файлы</a>{% endif %}
+  {% if can_files %}<a href="?tab=files" class="{% if tab == 'files' %}on{% endif %}">Файлы</a>{% endif %}
   <a href="?tab=history" class="{% if tab == 'history' %}on{% endif %}">История</a>
   <a href="{% url 'printer_maintenance' printer.pk %}">Обслуживание</a>
   <a href="?tab=hours" class="{% if tab == 'hours' %}on{% endif %}">Наработка</a>
   {% if "printers_manage" in rights %}<a href="{% url 'printer_edit' printer.pk %}">Настройки</a>{% endif %}
   {% if can_control %}<a href="{% url 'stock_setup' printer.pk %}">Катушка и выпуск</a>{% endif %}
-</div>
+</nav>
 
 {% if tab == "now" %}
-<div class="g32">
+{% if printer.is_manual %}
+<div class="stack printer-manual">
+  {% include "printers/_live.html" %}
+  {% include "printers/_manual_entry.html" %}
+</div>
+{% else %}
+<div class="g32{% if not profile.has_snapshot and not camera_page_url %} printer-without-camera{% endif %}">
   <div class="stack">
-    <div class="cam">{% if profile.has_snapshot %}<img id="cam-{{ printer.pk }}" data-refresh src="{% url 'printer_snapshot' printer.pk %}" alt="Камера"><span class="live">Камера · обновление {{ camera_refresh }} с</span>{% elif profile.camera_type == "webrtc_iframe" and camera_page_url %}<iframe data-cam-fit src="{% url 'printer_camera_frame' printer.pk %}" title="Камера" allow="autoplay" scrolling="no"></iframe><span class="live">Камера · страница принтера</span>{% else %}<span class="live">Камеры нет</span>{% endif %}</div>
+    <div class="cam">{% if profile.has_snapshot %}<img id="cam-{{ printer.pk }}" data-refresh src="{% url 'printer_snapshot' printer.pk %}" alt="Камера"><span class="live">Камера · обновление {{ camera_refresh }} с</span>{% elif profile.camera_type == "webrtc_iframe" and camera_page_url %}<iframe data-cam-fit src="{% url 'printer_camera_frame' printer.pk %}" title="Камера" allow="autoplay" scrolling="no"></iframe><span class="live">Камера · страница принтера</span>{% else %}<span class="live">В профиле нет камеры. Проверяйте состояние стола на принтере.</span>{% endif %}</div>
   </div>
-  <div class="stack" hx-get="{% url 'printer_live' printer.pk %}" hx-trigger="every 3s" hx-swap="innerHTML">
+  <div class="stack printer-live" hx-get="{% url 'printer_live' printer.pk %}" hx-trigger="every 3s" hx-swap="innerHTML">
     {% include "printers/_live.html" %}
   </div>
 </div>
+{% endif %}
 {% if "print_plate" in rights %}
 <dialog id="plate-dialog-{{ printer.pk }}" class="plate-dialog">
   <form method="post" action="{% url 'printer_cleared' printer.pk %}" data-busy="Изделие снимается…" data-plate-quality>
@@ -46,7 +60,7 @@
 {% endif %}
 
 {% elif tab == "files" %}
-<div class="stack">
+<div class="stack printer-files">
   <div class="panel">
     <label class="field">Пластик для запуска
       <select data-launch-spool>
@@ -60,10 +74,10 @@
   <form class="panel" method="post" enctype="multipart/form-data" action="{% url 'printer_upload' printer.pk %}"
         data-upload data-progress-url="{% url 'printer_upload_progress' printer.pk 'ID' %}"
         data-check-url="{% url 'printer_check_file' printer.pk %}">
-    {% csrf_token %}<h2>Загрузить G-code на принтер</h2>
+    {% csrf_token %}<h2>Загрузить {% if profile.driver == "bambu" %}.3mf или {% endif %}G-code на принтер</h2>
     <div class="row">
-      <input type="file" name="file" accept=".gcode,.gco,.g,.3mf" required>
-      <label class="check"><input type="checkbox" name="start"{% if state.status != "ready" %} disabled{% endif %}> Сразу запустить печать</label>
+      <input type="file" name="file" aria-label="Файл для печати" accept="{% if profile.driver == 'bambu' %}.3mf,.gcode{% else %}.gcode,.gco,.g,.3mf{% endif %}" required>
+      <label class="check"><input type="checkbox" name="start"{% if state.status != "ready" or not printer|can:"start_file" %} disabled{% endif %}> Сразу запустить печать</label>
       <span class="spacer"></span><button class="btn pri" type="submit">Загрузить</button>
     </div>
     <div class="upload-warn" hidden>
@@ -76,7 +90,7 @@
       <div class="bar" style="margin:6px 0"><i data-up-bar style="width:0%"></i></div>
       <div class="row small"><span data-up-hint class="muted">Не закрывайте страницу до окончания загрузки.</span><span class="spacer"></span><button class="btn sm" type="button" data-up-cancel>Отменить</button></div>
     </div>
-    <p class="hint" style="margin:8px 0 0">Файл уходит в папку gcodes принтера. Перед запуском проверьте, что стол пуст.</p>
+    <p class="hint" style="margin:8px 0 0">{% if profile.driver == "bambu" %}Файл сохраняется на карте памяти. Для .3mf запускается первая пластина.{% else %}Файл уходит в папку gcodes принтера.{% endif %} Перед запуском проверьте, что стол пуст.</p>
   </form>
   {% endif %}
   {% if recovery_file %}
@@ -85,15 +99,15 @@
     <p class="hint" style="margin:6px 0 10px">Принтер сам создаёт такой файл, если питание пропало во время печати (не проверено на реальном сценарии — предположение по памяти проекта). Если печать действительно обрывалась из-за потери питания, можно попробовать запустить его как обычный файл.</p>
     <form class="inline" method="post" action="{% url 'printer_start' printer.pk %}" data-busy="Печать ставится…" onsubmit="return confirm('Запустить восстановление печати на {{ printer.name|escapejs }}? Убедитесь, что стол и положение модели не нарушены.')">{% csrf_token %}
       <input type="hidden" name="filename" value="{{ recovery_file }}"><input type="hidden" name="next" value="?tab=files">
-      <button class="btn warn"{% if state.status != "ready" %} disabled{% endif %}>Восстановить печать</button></form>
+      <button class="btn warn"{% if state.status != "ready" or not printer|can:"start_file" %} disabled{% endif %}>Восстановить печать</button></form>
   </div>
   {% endif %}
   <div class="panel">
     <h2>Файлы на принтере</h2>
     {% if files_error %}<div class="msg error">{{ files_error }}</div>{% else %}
     {% if printer|can:"start_file" and state.status != "ready" %}<div class="note">Запуск доступен, когда принтер в статусе «Готов». Сейчас: {{ state.label|lower }}.</div>{% endif %}
-    <div class="tbl-wrap"><table>
-      <tr><th></th><th>Файл</th><th class="num">Размер</th><th>Изменён</th><th></th></tr>
+    <div class="tbl-wrap"><table class="printer-file-list">
+      <thead><tr><th></th><th>Файл</th><th class="num">Размер</th><th>Изменён</th><th></th></tr></thead>
       {% for f in files %}<tr>
         <td><img class="file-thumb" data-thumb="{% url 'printer_file_thumbnail' printer.pk f.path %}" alt="" style="visibility:hidden"></td>
         <td class="file-path" title="{{ f.path }}">{{ f.path|basename }}</td><td class="num">{{ f.size|filesize }}</td><td>{{ f.modified|unix_date }}</td>
@@ -101,9 +115,9 @@
           {% if printer|can:"start_file" and state.status == "ready" %}<form class="inline" method="post" action="{% url 'printer_start' printer.pk %}" data-busy="Печать ставится…" onsubmit="return confirm('Запустить печать «{{ f.path|escapejs }}» на {{ printer.name|escapejs }}? Стол должен быть пуст.')">{% csrf_token %}<input type="hidden" name="filename" value="{{ f.path }}"><input type="hidden" name="next" value="?tab=files"><button class="btn sm pri">Печать</button></form>{% endif %}
           {% if printer|can:"rename_file" or printer|can:"delete_file" %}
           <details class="menu-wrap">
-            <summary class="icon-btn" title="Ещё">⋯</summary>
+            <summary class="icon-btn" title="Ещё" aria-label="Действия с файлом {{ f.path|basename }}">⋯</summary>
             <div class="menu">
-              {% if printer|can:"rename_file" %}<form method="post" action="{% url 'printer_file_rename' printer.pk %}" data-busy="Переименовывается…">{% csrf_token %}<input type="hidden" name="path" value="{{ f.path }}"><input type="hidden" name="new_name"><button type="button" data-rename-btn="{{ f.path|basename|escapejs }}">Переименовать</button></form>{% endif %}
+              {% if printer|can:"rename_file" %}<form method="post" action="{% url 'printer_file_rename' printer.pk %}" data-busy="Переименовывается…">{% csrf_token %}<input type="hidden" name="path" value="{{ f.path }}"><input type="hidden" name="new_name"><button type="button" data-rename-btn="{{ f.path|basename }}">Переименовать</button></form>{% endif %}
               {% if printer|can:"delete_file" %}<form method="post" action="{% url 'printer_file_delete' printer.pk %}" data-busy="Удаляется…" onsubmit="return confirm('Удалить файл «{{ f.path|basename|escapejs }}» с принтера {{ printer.name|escapejs }}? Это необратимо.')">{% csrf_token %}<input type="hidden" name="path" value="{{ f.path }}"><button type="submit" class="warn">Удалить</button></form>{% endif %}
             </div>
           </details>
@@ -115,11 +129,11 @@
 </div>
 
 {% elif tab == "history" %}
-<div class="panel tbl-wrap"><table>
-  <tr><th>Начало</th><th>Конец</th><th>Файл</th><th class="num">Время печати</th><th class="num">Пластик</th><th>Результат</th></tr>
-  {% for j in jobs %}<tr><td>{{ j.started_at|date:"d.m.Y H:i" }}{% if j.clock_offset_seconds %}<div class="hint" title="Даты оценены по смещению часов принтера при получении истории. Длительность взята из счётчика принтера.">Поправка часов принтера</div>{% endif %}</td><td>{{ j.ended_at|date:"d.m.Y H:i"|default:"—" }}</td><td>{{ j.filename|basename }}</td><td class="num">{{ j.print_duration|duration }}</td>
-    <td class="num">{% if j.filament_g %}{{ j.filament_g|floatformat:0 }} г{% else %}{{ j.filament_mm|floatformat:0 }} мм{% endif %}</td>
-    <td><span class="pill c" style="--c:var({% if j.status == 'completed' %}--st-print{% elif j.status == 'cancelled' %}--st-off{% else %}--st-err{% endif %})">{{ j.get_status_display }}</span>
+<div class="panel tbl-wrap"><table class="printer-history">
+  <thead><tr><th>Начало</th><th>Конец</th><th>Файл</th><th class="num">Время печати</th><th class="num">Пластик</th><th>Результат</th></tr></thead>
+  {% for j in jobs %}<tr><td data-label="Начало">{{ j.started_at|date:"d.m.Y H:i" }}{% if j.clock_offset_seconds %}<div class="hint" title="Даты оценены по смещению часов принтера при получении истории. Длительность взята из счётчика принтера.">Поправка часов принтера</div>{% endif %}</td><td data-label="Конец">{{ j.ended_at|date:"d.m.Y H:i"|default:"—" }}</td><td data-label="Файл">{{ j.filename|basename }}</td><td data-label="Время печати" class="num">{{ j.print_duration|duration }}</td>
+    <td data-label="Пластик" class="num">{% if j.filament_g is not None %}{{ j.filament_g|floatformat:0 }} г{% else %}{{ j.filament_mm|floatformat:0 }} мм{% endif %}</td>
+    <td data-label="Результат"><span class="pill c" style="--c:var({% if j.status == 'completed' %}--st-print{% elif j.status == 'cancelled' %}--st-off{% else %}--st-err{% endif %})">{{ j.get_status_display }}</span>
       {% if j.quality == "defect" %}<span class="pill c" style="--c:var(--st-err)" title="{{ j.defect_note }}">Брак{% if j.get_defect_reason_display %}: {{ j.get_defect_reason_display }}{% endif %}</span>{% if j.defect_note %}<div class="small muted">{{ j.defect_note|linebreaksbr }}</div>{% endif %}{% endif %}</td></tr>
   {% empty %}<tr><td colspan="6" class="muted">Заданий с момента подключения пока нет.</td></tr>{% endfor %}
 </table></div>
@@ -128,11 +142,12 @@
 <div class="grid2"><div class="panel"><h2>Наработка</h2>
   <dl class="kv">
     <dt>Часы печати</dt><dd><b>{{ printer.print_seconds|hours }} ч</b></dd>
-    <dt>— до подключения</dt><dd>{{ printer.print_seconds_base|hours }} ч (из истории принтера)</dd>
+    <dt>— до подключения</dt><dd>{{ printer.print_seconds_base|hours }} ч{% if not printer.is_manual %} (из истории принтера){% endif %}</dd>
     <dt>— в системе</dt><dd>{{ jobs_count }} заданий</dd>
-    <dt>Часы включения</dt><dd><b>{{ printer.on_seconds|hours }} ч</b> <span class="muted small">с {{ printer.created_at|date:"d.m.Y" }}</span></dd>
+    <dt>Часы включения</dt><dd>{% if printer.is_manual %}Опрос отключён{% else %}<b>{{ printer.on_seconds|hours }} ч</b> <span class="muted small">с {{ printer.created_at|date:"d.m.Y" }}</span>{% endif %}</dd>
   </dl>
   <p class="hint" style="margin:10px 0 0">Часы печати — сумма заданий. Часы включения — время, когда принтер отвечал. Счётчики не сбрасываются. Регламенты ТО — на этапе 8.</p>
 </div></div>
 {% endif %}
+</div>
 {% endblock %}

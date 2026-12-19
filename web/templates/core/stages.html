@@ -2,18 +2,18 @@
 {% block title %}Этапы работ{% endblock %}
 {% block heading %}Этапы работ{% endblock %}
 {% block content %}
-<div class="panel" style="max-width:860px">
-  <p class="muted small">Общий список этапов. При создании заказа он копируется в заказ; менеджер и оператор только отмечают этапы. Изменения действуют для новых заказов, в существующих список остаётся прежним.</p>
+<div class="panel crm crm-editor">
+  <p class="muted small">Этот список копируется в каждый новый заказ. Менеджер и оператор отмечают этапы в карточке заказа. У существующих заказов список останется прежним.</p>
   <div class="tbl-wrap"><table>
     <tr><th class="num">№</th><th>Этап</th><th></th></tr>
     {% for s in stages %}
     <tr>
       <td class="num">{{ forloop.counter }}</td>
       <td><b>{{ s.name }}</b></td>
-      <td class="num">
+      <td class="num crm-stage-actions">
         <form class="inline" method="post" action="{% url 'stage_move' s.pk %}">{% csrf_token %}<input type="hidden" name="dir" value="up"><button class="btn sm" type="submit" aria-label="Выше"{% if forloop.first %} disabled{% endif %}>↑</button></form>
         <form class="inline" method="post" action="{% url 'stage_move' s.pk %}">{% csrf_token %}<input type="hidden" name="dir" value="down"><button class="btn sm" type="submit" aria-label="Ниже"{% if forloop.last %} disabled{% endif %}>↓</button></form>
-        <form class="inline" method="post" action="{% url 'stage_delete' s.pk %}">{% csrf_token %}<button class="btn sm warn" type="submit">Удалить</button></form>
+        <form class="inline" method="post" data-confirm="Удалить этап «{{ s.name }}» из списка для новых заказов?" action="{% url 'stage_delete' s.pk %}">{% csrf_token %}<button class="btn sm warn" type="submit">Удалить</button></form>
       </td>
     </tr>
     {% empty %}<tr><td colspan="3" class="muted">Этапов нет: новые заказы будут создаваться без списка этапов.</td></tr>{% endfor %}

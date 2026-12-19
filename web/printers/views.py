@@ -7,6 +7,7 @@ from django.contrib import messages
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models.deletion import ProtectedError
 from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -16,12 +17,14 @@ from django.views.decorators.http import require_POST
 
 from accounts.roles import right_required, user_rights
 from core import audit
+from core.stock import match_upload
 from core.stock_models import PrinterStockSetup, PrintStockRun, Spool
 
 from .drivers import DriverError, base, client_for
 from .drivers.moonraker import fetch_snapshot, page_reachable
 from .forms import PrinterForm, UploadForm
 from .gcode_check import check_gcode, read_head_tail
+from .manual import ManualEntry
 from .models import Printer, PrinterFault, PrintJob
 from .profiles import get_profile, manufacturers
 from .state import light_available, read_state, read_states, view_state, write_state
@@ -50,24 +53,38 @@ def _items(printers):
 
 def dashboard_context(request):
     """Плитки принтеров и счётчики для дашборда."""
-    all_items = _items(list(Printer.objects.all()))  # один раз: на каждый принтер уходит 4–5 запросов к БД
-    items = all_items
-    counts = {key: 0 for key, _, _ in FILTERS}
-    counts["all"] = len(items)
-    for it in items:
-        counts[it["state"]["status"]] = counts.get(it["state"]["status"], 0) + 1
-        if it["state"]["status"] != base.ERROR and it["state"].get("faults"):
-            counts[base.ERROR] = counts.get(base.ERROR, 0) + 1
-    current = request.GET.get("f", "all")
-    if current != "all":
-        items = [
-            it
-            for it in items
-            if it["state"]["status"] == current or (current == base.ERROR and it["state"].get("faults"))
+    printers = list(Printer.objects.all())
+    filters = FILTERS.copy()
+    if any(p.is_manual for p in printers):
+        filters.append((base.MANUAL, "Ручной учёт", "--st-maint"))
+    search = request.GET.get("q", "").strip()[:100]
+    if search:
+        printers = [
+            p
+            for p in printers
+            if search.casefold()
+            in " ".join((p.name, p.zone, p.profile.title if p.profile else p.profile_id)).casefold()
         ]
-    strip = [
-        {"key": k, "label": label, "color": color, "count": counts.get(k, 0)} for k, label, color in FILTERS
-    ]
+    all_items = _items(printers)
+    counts = {key: 0 for key, _, _ in filters}
+    current = request.GET.get("f", "all")
+    if current not in counts:
+        current = "all"
+    items = []
+    for it in all_items:
+        state = it["state"]
+        keys = {"all", state["status"]}
+        if it["printer"].is_manual:
+            keys.add(base.MANUAL)
+        if state.get("awaiting_removal"):
+            keys.add(base.FINISHED)
+        if any(state.get(key) for key in ("faults", "stock_warning", "filament_warning", "clock_warning")):
+            keys.add(base.ERROR)
+        for key in keys & counts.keys():
+            counts[key] += 1
+        if current in keys:
+            items.append(it)
+    strip = [{"key": k, "label": label, "color": color, "count": counts[k]} for k, label, color in filters]
     attention = [
         it
         for it in all_items
@@ -82,11 +99,15 @@ def dashboard_context(request):
         # статус при этом не меняется (unverified-сигнал, печать не останавливаем сами).
         or (it["state"]["status"] == base.PRINTING and it["state"].get("message"))
     ]
-    back = reverse("dashboard") + (f"?f={current}" if current != "all" else "")
+    query = {"f": current} if current != "all" else {}
+    if search:
+        query["q"] = search
+    back = reverse("dashboard", query=query)
     return {
         "items": items,
         "strip": strip,
         "filter": current,
+        "search": search,
         "attention": attention,
         "back": back,
         "rights": user_rights(request.user),
@@ -155,10 +176,13 @@ def detail(request, pk):
         "web_ui": printer.profile.web_ui_for(printer.host) if printer.profile else "",
         "camera_page_url": printer.profile.page_url_for(printer.host) if printer.profile else "",
         "can_control": "print_control" in rights,
+        "can_files": "print_control" in rights and printer.allows_files,
         "defect_reasons": PrintJob.DefectReason.choices,
     }
+    if printer.is_manual and tab == "now" and "print_plate" in rights:
+        ctx["manual_form"] = ManualEntry(printer)
     if tab == "files":
-        if not ctx["can_control"]:
+        if not ctx["can_files"]:
             return redirect("printer_detail", pk=pk)
         try:
             ctx["files"] = _printer_files(printer)
@@ -227,6 +251,8 @@ def _bambu_thumbnail(pk, key, thumbnail, name):
 @right_required("view_dashboard")
 def file_thumbnail(request, pk, name):
     printer = get_object_or_404(Printer, pk=pk)
+    if not printer.allows_files:
+        raise Http404
     thumbnail = getattr(client_for(printer), "thumbnail", None) if printer.profile else None
     if thumbnail is None or not THUMBNAIL_NAME_RE.match(name):
         raise Http404
@@ -327,7 +353,6 @@ COMMANDS = {
     "cancel": ("cancel", "Печать отменена.", audit.Action.PRINT_CANCEL),
     "heaters_off": ("heaters_off", "Нагреватели выключены.", audit.Action.HEATERS_OFF),
 }
-ALWAYS_AVAILABLE = {"heaters_off"}  # стандартные команды Klipper, в профиле не описываются
 PRINT_COMMAND_STATES = {
     "pause": (base.PRINTING,),
     "resume": (base.PAUSED,),
@@ -346,7 +371,7 @@ def _klipper_error(printer):
 @require_POST
 def command(request, pk, action):
     printer = get_object_or_404(Printer, pk=pk)
-    if action not in COMMANDS or not (action in ALWAYS_AVAILABLE or printer.can(action)):
+    if action not in COMMANDS or not printer.can(action):
         messages.error(request, "Эта модель не поддерживает команду.")
         return _redirect_back(request, printer)
     if action in PRINT_COMMAND_STATES and printer.profile.driver == "moonraker":
@@ -410,6 +435,9 @@ def plate_cleared(request, pk):
         return _redirect_back(request, printer)
     quality = request.POST.get("quality") or ""
     if quality not in PrintJob.Quality.values:
+        if printer.jobs.filter(status=PrintJob.Status.COMPLETED, quality="").exists():
+            messages.error(request, "Укажите качество снятого изделия.")
+            return redirect("printer_detail", pk=pk)
         quality = ""
     defect_reason = request.POST.get("defect_reason") or ""
     defect_note = request.POST.get("defect_note", "").strip()
@@ -475,25 +503,36 @@ def _launch_material(printer, spool_id):
     if spool_id and not re.fullmatch(r"[1-9][0-9]{0,17}", spool_id):
         raise ValidationError("Выберите катушку со склада.")
     # Чтение G-code могло занять несколько секунд. Проверяем и при запуске с текущей катушкой.
-    if not spool_id:
-        printer.refresh_from_db(fields=["awaiting_removal"])
-        _check_launch(printer)
-        yield
-        return
     with transaction.atomic():
         locked = Printer.objects.select_for_update().get(pk=printer.pk)
+        if not locked.can("start_file") or (locked.profile_id, locked.host, locked.port) != (
+            printer.profile_id,
+            printer.host,
+            printer.port,
+        ):
+            raise ValidationError("Настройки принтера изменились. Обновите страницу.")
         _check_launch(locked)
+        setup = PrinterStockSetup.objects.filter(printer=locked).first()
+        if not spool_id:
+            spool_id = setup.spool_id if setup else None
+        if not spool_id:
+            yield None
+            return
         spool = Spool.objects.select_for_update().filter(pk=spool_id).first()
         if not spool or spool.remaining_g <= 0 or spool.item.is_archived:
             raise ValidationError("Катушка недоступна или закончилась. Выберите другую.")
         if PrinterStockSetup.objects.filter(spool=spool).exclude(printer=locked).exists():
             raise ValidationError("Катушка уже установлена на другой принтер.")
-        setup, _ = PrinterStockSetup.objects.get_or_create(printer=locked)
+        if not setup:
+            setup = PrinterStockSetup(printer=locked)
         if setup.order_item_id and setup.order_item.plastic_id != spool.item_id:
             raise ValidationError("Материал не совпадает с заказом. Проверьте раздел «Катушка и выпуск».")
+        if setup.order_item_id and setup.order_item.order.status.is_final:
+            raise ValidationError("Выбран закрытый заказ. Проверьте «Катушка и выпуск».")
         setup.spool = spool
-        setup.save(update_fields=["spool"])
-        yield
+        setup.pending_launch = {}
+        setup.save()
+        yield setup
 
 
 @right_required("print_control")
@@ -563,6 +602,15 @@ def _upload_key(pk, upload_id):
     return f"printer:upload:{pk}:{upload_id}"
 
 
+def _invalidate_launch_file(pk, *paths):
+    """Замена до первой телеметрии делает прежнюю версию недостоверной даже при частичной записи."""
+    for path in paths:
+        name = path.replace("\\", "/").rsplit("/", 1)[-1]
+        PrinterStockSetup.objects.filter(printer_id=pk, pending_launch__name__iexact=name).update(
+            pending_launch={}
+        )
+
+
 @right_required("print_control")
 @require_POST
 def upload(request, pk):
@@ -577,7 +625,7 @@ def upload(request, pk):
     key = _upload_key(pk, upload_id) if UPLOAD_ID_RE.match(upload_id) else None
     form = UploadForm(request.POST, request.FILES)
     target = reverse("printer_detail", args=[pk]) + "?tab=files"
-    if not printer.can("upload"):
+    if not printer.can("upload") or (request.POST.get("start") and not printer.can("start_file")):
         messages.error(request, "Эта модель не поддерживает загрузку файлов.")
     elif not form.is_valid():
         messages.error(request, " ".join(e for errs in form.errors.values() for e in errs))
@@ -601,8 +649,14 @@ def upload(request, pk):
                 launch = (
                     _launch_material(printer, request.POST.get("spool", "")) if start_now else nullcontext()
                 )
-                with launch:
+                with launch as setup:
+                    source = match_upload(setup, f) if start_now else {}
+                    if not start_now:
+                        _invalidate_launch_file(pk, f.name)
                     client_for(printer).upload(f, f.name, start=start_now, progress=progress)
+                    if source:
+                        setup.pending_launch = {**source, "sent_at": timezone.now().timestamp()}
+                        setup.save(update_fields=["pending_launch"])
             except ValidationError as e:
                 messages.error(request, " ".join(e.messages))
             except DriverError as e:
@@ -648,6 +702,7 @@ def file_delete(request, pk):
         messages.error(request, "Удаление файлов недоступно.")
     else:
         try:
+            _invalidate_launch_file(pk, path)
             client_for(printer).delete_file(path)
         except DriverError as e:
             messages.error(request, f"{printer.name}: {e}")
@@ -671,6 +726,7 @@ def file_rename(request, pk):
         messages.error(request, "Укажите новое имя файла с расширением .gcode/.gco/.g/.3mf, без пути.")
     else:
         try:
+            _invalidate_launch_file(pk, path, new_name)
             client_for(printer).rename_file(path, new_name)
         except DriverError as e:
             messages.error(request, f"{printer.name}: {e}")
@@ -698,6 +754,12 @@ def _profiles_json():
                     "camera": bool(p.has_snapshot or p.page_url),
                     "verified": p.verified,
                     "driver": p.driver,
+                    "capabilities": sorted(p.capabilities),
+                    "camera_type": p.camera_type,
+                    "light_native_port": p.light_native_port,
+                    "commands_by_level": {
+                        level: sorted(Printer.commands(p, level)) for level in Printer.Access.values
+                    },
                 }
                 for p in items
             ]
@@ -712,7 +774,7 @@ def add(request):
     form = PrinterForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         printer = form.save(commit=False)
-        if form.cleaned_data.get("print_hours_base") is None:
+        if not printer.is_manual and form.cleaned_data.get("print_hours_base") is None:
             try:
                 totals = client_for(
                     profile=printer.profile, host=printer.host, port=printer.port, api_key=printer.api_key
@@ -730,7 +792,8 @@ def add(request):
             host=printer.host,
             base_hours=round(printer.print_hours, 1),
         )
-        messages.success(request, f"Принтер {printer.name} добавлен. Состояние появится в течение 10 секунд.")
+        note = "Ручной учёт без подключения." if printer.is_manual else "Ожидаем данные от принтера."
+        messages.success(request, f"Принтер {printer.name} добавлен. {note}")
         return redirect("printer_detail", pk=printer.pk)
     return render(
         request,
@@ -747,6 +810,18 @@ def add(request):
 def edit(request, pk):
     printer = get_object_or_404(Printer, pk=pk)
     form = PrinterForm(request.POST or None, instance=printer)
+    if (
+        request.method == "POST"
+        and form.is_valid()
+        and ({"profile_id", "host", "port", "enabled", "api_key"} & set(form.changed_data))
+    ):
+        live_status = (read_state(pk) or {}).get("status")
+        if (
+            printer.awaiting_removal
+            or live_status in (base.PRINTING, base.PAUSED)
+            or printer.stock_runs.filter(state="active").exists()
+        ):
+            form.add_error(None, "Завершите печать и снимите изделие до изменения подключения.")
     if request.method == "POST" and form.is_valid():
         form.save()
         audit.log(
@@ -774,7 +849,14 @@ def edit(request, pk):
 def delete(request, pk):
     printer = get_object_or_404(Printer, pk=pk)
     name = printer.name
-    printer.delete()
+    if printer.awaiting_removal or (read_state(pk) or {}).get("status") in (base.PRINTING, base.PAUSED):
+        messages.error(request, "Нельзя удалить принтер во время печати или ожидания снятия.")
+        return redirect("printer_detail", pk=pk)
+    try:
+        printer.delete()
+    except ProtectedError:
+        messages.error(request, "У принтера есть связанные записи. В настройках можно отключить опрос.")
+        return redirect("printer_edit", pk=pk)
     audit.log(request, audit.Action.PRINTER_DELETE, target=name)
     messages.success(request, f"Принтер {name} удалён.")
     return redirect("dashboard")
@@ -789,17 +871,19 @@ def check(request):
     ctx = {}
     if profile is None:
         ctx["error"] = "Сначала выберите модель."
+    elif profile.driver == "manual":
+        ctx["error"] = "В режиме ручного учёта сетевого подключения нет."
     elif not host:
         ctx["error"] = "Укажите IP-адрес."
     else:
         form = PrinterForm(data={**request.POST.dict(), "name": "check", "amortization_hours": 1})
         form.is_valid()
-        host = form.cleaned_data.get("host", host)
-        port = request.POST.get("port") or profile.port
+        errors = [str(error) for name in ("host", "port", "api_key") for error in form.errors.get(name, ())]
+        if errors:
+            return render(request, "printers/_check.html", {"error": " ".join(errors)})
+        host, port = form.cleaned_data["host"], form.cleaned_data["port"]
         try:
-            client = client_for(
-                profile=profile, host=host, port=int(port), api_key=request.POST.get("api_key", "")
-            )
+            client = client_for(profile=profile, host=host, port=port, api_key=form.cleaned_data["api_key"])
             ctx["result"] = client.check()
             try:
                 ctx["hours"] = round(client.history_totals()["print_seconds"] / 3600, 1)

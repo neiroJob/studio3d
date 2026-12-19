@@ -174,6 +174,16 @@ class ClientDocumentForm(forms.ModelForm):
         fields = ["kind", "title", "file"]
 
 
+class ContactSelect(forms.Select):
+    """Клиент у каждой опции нужен для фильтрации контактов в браузере."""
+
+    def create_option(self, name, value, *args, **kwargs):
+        option = super().create_option(name, value, *args, **kwargs)
+        if value:
+            option["attrs"]["data-client"] = value.instance.client_id
+        return option
+
+
 class OrderForm(forms.ModelForm):
     class Meta:
         model = Order
@@ -188,6 +198,7 @@ class OrderForm(forms.ModelForm):
             "tax_percent",
         ]
         widgets = {
+            "contact": ContactSelect(),
             "deadline": DATE_WIDGET,
             "description": forms.Textarea(attrs={"rows": 4}),
         }
@@ -197,8 +208,10 @@ class OrderForm(forms.ModelForm):
         self.fields["client"].queryset = Client.objects.filter(is_archived=False) | Client.objects.filter(
             pk=self.instance.client_id
         )
-        self.fields["client"].empty_label = None
-        contacts = ContactPerson.objects.select_related("client")
+        self.fields["client"].empty_label = "— выберите клиента —"
+        contacts = ContactPerson.objects.filter(client__in=self.fields["client"].queryset).select_related(
+            "client"
+        )
         self.fields["contact"].queryset = contacts
         self.fields["contact"].label_from_instance = lambda c: f"{c.name} ({c.client.name})"
         self.fields["contact"].empty_label = "— не выбран —"
@@ -286,7 +299,12 @@ class OrderItemForm(forms.ModelForm):
         if upload:
             last = self.order.files.filter(title=upload.name).aggregate(m=Max("version"))["m"] or 0
             self.created_file = OrderFile.objects.create(
-                order=self.order, title=upload.name, version=last + 1, file=upload, uploaded_by=user
+                order=self.order,
+                title=upload.name,
+                original_name=upload.name,
+                version=last + 1,
+                file=upload,
+                uploaded_by=user,
             )
             item.print_file = self.created_file
         if commit:

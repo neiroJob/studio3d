@@ -1,8 +1,29 @@
 {% extends "base.html" %}
 {% block title %}{{ title }}{% endblock %}
 {% block heading %}{{ title }}{% endblock %}
-{% block content %}<div class="panel" style="max-width:720px"><form method="post">{% csrf_token %}
-{% if form.non_field_errors %}<div class="msg error">{{ form.non_field_errors|join:" " }}</div>{% endif %}
-<div class="form">{% for field in form %}{% include "_field.html" with field=field %}{% endfor %}</div>
-<div class="form-actions">{% if draftable %}<button class="btn" name="save" value="draft" type="submit">Сохранить черновик</button>{% endif %}<button class="btn pri" type="submit">{% if draftable %}Провести{% else %}Сохранить{% endif %}</button><a class="btn" href="{% url 'stock' %}">На склад</a></div>
-</form></div>{% endblock %}
+{% block content %}
+<form class="panel stock-form" method="post"{% if draftable %} data-stock-movement{% endif %}>
+  {% csrf_token %}
+  {% if not draftable %}<h2>{{ title }}</h2>{% endif %}
+  {% if tab == 'spools' and form.instance.pk and form.instance.item.is_archived %}
+    <p class="msg">Позиция в архиве. Чтобы изменить катушку, <a href="{% url 'stock' %}?archive=1&amp;q={{ form.instance.item.name|urlencode }}">восстановите позицию</a>.</p>
+  {% else %}
+    <p class="hint">{{ hint }}</p>
+  {% endif %}
+  {% if form.non_field_errors %}<div class="msg error" role="alert">{{ form.non_field_errors|join:" " }}</div>{% endif %}
+  <div class="form">
+    {% for field in form %}
+      {% if field.name == "reason" or field.name == "opening" or field.name == "weight" %}
+        {% include "_field.html" with field=field wide=True %}
+      {% else %}
+        {% include "_field.html" with field=field %}
+      {% endif %}
+    {% endfor %}
+  </div>
+  <div class="form-actions">
+    {% if draftable %}<button class="btn" name="save" value="draft" type="submit">Сохранить черновик</button>{% endif %}
+    <button class="btn pri" type="submit"{% if tab == 'spools' and form.instance.pk and form.instance.item.is_archived %} disabled{% endif %}>{% if draftable %}Провести{% else %}Сохранить{% endif %}</button>
+    <a class="btn" href="{% url 'stock' %}?tab={{ tab }}">На склад</a>
+  </div>
+</form>
+{% endblock %}

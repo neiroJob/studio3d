@@ -2,35 +2,48 @@
 {% block title %}Заказы{% endblock %}
 {% block heading %}Заказы{% endblock %}
 {% block content %}
-<div class="panel">
+<div class="panel crm">
   <form class="filters" method="get">
-    <input type="search" name="q" value="{{ q }}" placeholder="Номер, название{% if full %}, клиент{% endif %}" aria-label="Поиск">
+    <input type="search" name="q" value="{{ q }}" placeholder="Номер, название{% if full %}, клиент, файл{% endif %}" aria-label="Поиск по номеру, названию{% if full %}, клиенту или файлу{% endif %}">
     <select name="status" aria-label="Статус">
-      <option value="">Все активные</option>
+      <option value="">Все статусы</option>
       {% for s in statuses %}<option value="{{ s.pk }}"{% if status == s.pk|stringformat:"s" %} selected{% endif %}>{{ s.name }}</option>{% endfor %}
     </select>
     <label class="check"><input type="checkbox" name="mine" value="1"{% if mine %} checked{% endif %}> Мои</label>
-    <label class="check"><input type="checkbox" name="closed" value="1"{% if show_closed %} checked{% endif %}> Закрытые</label>
+    <label class="check"><input type="checkbox" name="closed" value="1"{% if show_closed %} checked{% endif %}> Включая закрытые</label>
     <button class="btn" type="submit">Найти</button>
-    <span class="spacer"></span>
-    {% if full %}<a class="btn pri" href="{% url 'order_create' %}">Добавить заказ</a>{% endif %}
+    {% if q or status or mine or show_closed %}<a class="btn" href="{% url 'orders' %}">Сбросить</a>{% endif %}
+    {% if full %}<a class="btn pri crm-create" href="{% url 'order_create' %}">Добавить заказ</a>{% endif %}
   </form>
-  <div class="tbl-wrap"><table>
-    <tr>
-      <th>Номер</th><th>Что</th>{% if full %}<th>Клиент</th>{% endif %}<th>Статус</th><th>Срок</th><th>Ответственный</th>
-      {% if full %}<th class="num">Цена</th><th class="num">Долг</th>{% endif %}
-    </tr>
+  <div class="crm-count">
+    <span>{% if q or status or mine or show_closed %}Найдено{% else %}Активных заказов{% endif %} · {{ page.paginator.count }}</span>
+    {% if closed_matches %}<a href="{% querystring closed='1' page=None %}">Показать также закрытые ({{ closed_matches }})</a>{% endif %}
+  </div>
+  <div class="tbl-wrap crm-table"><table>
+    <thead><tr>
+      <th>Номер</th><th>Заказ</th>{% if full %}<th>Клиент</th>{% endif %}<th>Статус</th><th>Срок</th><th>Ответственный</th>
+      {% if full %}<th class="num">Цена, ₽</th><th class="num">Долг, ₽</th>{% endif %}
+    </tr></thead>
     {% for o in page %}
     <tr>
-      <td><a href="{% url 'order_detail' o.pk %}"><b>{{ o.number }}</b></a></td>
-      <td>{{ o.title }}</td>
-      {% if full %}<td><a href="{% url 'client_detail' o.client_id %}">{{ o.client.name }}</a></td>{% endif %}
-      <td><span class="pill c" style="--c:var({{ o.status.color }})">{{ o.status.name }}</span></td>
-      <td{% if o.is_overdue %} class="overdue"{% endif %}>{{ o.deadline|date:"d.m.Y"|default:"—" }}</td>
-      <td>{% if o.responsible %}{{ o.responsible.first_name|default:o.responsible.username }}{% else %}—{% endif %}</td>
-      {% if full %}<td class="num">{{ o.price }}</td><td class="num{% if o.rest > 0 %} overdue{% endif %}">{{ o.rest }}</td>{% endif %}
+      <td class="crm-number"><a href="{% url 'order_detail' o.pk %}"><b>{{ o.number }}</b></a></td>
+      <td class="crm-primary"><a href="{% url 'order_detail' o.pk %}">{{ o.title }}</a>
+        {% if full and o.matched_files %}
+          <a class="crm-match" href="{% url 'order_detail' o.pk %}?tab=files">
+            {% for match in o.matched_files|slice:":3" %}
+              {% if match.title != match.filename %}{{ match.title }} · {% endif %}{{ match.filename }} · v{{ match.version }}{% if not forloop.last %}<br>{% endif %}
+            {% endfor %}
+            {% if o.matched_files|length > 3 %} · ещё {{ o.matched_files|length|add:"-3" }}{% endif %}
+          </a>
+        {% endif %}
+      </td>
+      {% if full %}<td data-label="Клиент"><a href="{% url 'client_detail' o.client_id %}">{{ o.client.name }}</a></td>{% endif %}
+      <td data-label="Статус"><span class="pill c" style="--c:var({{ o.status.color }})">{{ o.status.name }}</span></td>
+      <td data-label="Срок"{% if o.is_overdue %} class="overdue"{% endif %}>{{ o.deadline|date:"d.m.Y"|default:"—" }}</td>
+      <td data-label="Ответственный">{% if o.responsible %}{{ o.responsible.first_name|default:o.responsible.username }}{% else %}—{% endif %}</td>
+      {% if full %}<td data-label="Цена, ₽" class="num">{{ o.price }}</td><td data-label="Долг, ₽" class="num{% if o.rest > 0 %} overdue{% endif %}">{{ o.rest }}</td>{% endif %}
     </tr>
-    {% empty %}<tr><td colspan="{% if full %}8{% else %}5{% endif %}" class="muted">Заказов не найдено.{% if full %} Добавьте первый кнопкой «Добавить заказ».{% endif %}</td></tr>{% endfor %}
+    {% empty %}<tr><td colspan="{% if full %}8{% else %}5{% endif %}" class="muted">Заказов не найдено.{% if q or status or mine or show_closed %} Измените условия поиска.{% elif full %} Добавьте первый кнопкой «Добавить заказ».{% endif %}</td></tr>{% endfor %}
   </table></div>
   {% if page.has_other_pages %}
   <div class="pager">

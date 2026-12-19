@@ -2,7 +2,7 @@
 {% block title %}{% if client %}Клиент «{{ client.name }}»{% else %}Новый клиент{% endif %}{% endblock %}
 {% block heading %}{% if client %}Клиент «{{ client.name }}»{% else %}Новый клиент{% endif %}{% endblock %}
 {% block content %}
-<form class="panel" method="post" novalidate style="max-width:860px">
+<form class="crm crm-editor panel" method="post" novalidate data-busy="Сохранение…">
   {% csrf_token %}
   {% if form.non_field_errors %}<div class="msg error" style="margin-bottom:12px">{{ form.non_field_errors|join:" " }}</div>{% endif %}
   <h2>Основное</h2>

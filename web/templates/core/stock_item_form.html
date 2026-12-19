@@ -2,13 +2,33 @@
 {% block title %}{% if item %}Позиция «{{ item.name }}»{% else %}Новая позиция{% endif %}{% endblock %}
 {% block heading %}{% if item %}Позиция «{{ item.name }}»{% else %}Новая позиция{% endif %}{% endblock %}
 {% block content %}
-<form class="panel" method="post" novalidate style="max-width:480px">
+<form class="panel stock-form" method="post" novalidate>
   {% csrf_token %}
-  {% if form.non_field_errors %}<div class="msg error" style="margin-bottom:12px">{{ form.non_field_errors|join:" " }}</div>{% endif %}
+  {% if form.non_field_errors %}<div class="msg error" role="alert">{{ form.non_field_errors|join:" " }}</div>{% endif %}
+  <h2>{% if item %}{{ item.name }}{% else %}Данные позиции{% endif %}</h2>
+  {% if not form.group.field.queryset %}
+    <p class="hint">Позиции нужна группа. <a href="{% url 'stock_group_create' %}">Добавить группу</a></p>
+  {% endif %}
   <div class="form">
-    {% for field in form %}{% include "_field.html" with field=field %}{% endfor %}
+    {% include "_field.html" with field=form.group %}
+    {% include "_field.html" with field=form.name %}
+    {% include "_field.html" with field=form.unit wide=True %}
+    {% include "_field.html" with field=form.quantity %}
+    {% include "_field.html" with field=form.min_quantity %}
+    {% include "_field.html" with field=form.note wide=True %}
+    {% include "_field.html" with field=form.finished_product wide=True %}
   </div>
-  <p class="hint">Для катушек вес меняется документами и автоматическим учётом печатей. Закупочная цена указывается за заданное количество; цену конкретной катушки задайте при её приходе.</p>
-  <div class="form-actions"><button class="btn pri" type="submit">Сохранить</button><a class="btn" href="{% url 'stock' %}">Отмена</a></div>
+  <h2>Повторная закупка</h2>
+  <div class="form">
+    {% include "_field.html" with field=form.purchase_price %}
+    {% include "_field.html" with field=form.purchase_quantity %}
+    {% include "_field.html" with field=form.supplier %}
+    {% include "_field.html" with field=form.product_url %}
+  </div>
+  <p class="hint">Вес катушек меняется документами и автоматическим учётом печатей. Закупочная цена указана за заданное количество. Цену конкретной катушки задайте при её приходе.</p>
+  <div class="form-actions">
+    <button class="btn pri" type="submit">Сохранить</button>
+    <a class="btn" href="{% if item %}{% url 'stock_item_detail' item.pk %}{% else %}{% url 'stock' %}{% endif %}">Отмена</a>
+  </div>
 </form>
 {% endblock %}

@@ -5,12 +5,15 @@
 """
 
 import os
+from contextlib import ExitStack
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.contrib import messages
+from django.core import signing
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Count, Max, Q
+from django.db.models import Count, Max, Prefetch, ProtectedError, Q
+from django.forms.models import model_to_dict
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -45,8 +48,10 @@ from .models import (
     OrderItem,
     OrderPayment,
     OrderStatus,
+    StockItem,
     WorkStage,
 )
+from .stock_models import PrintStockRun
 
 Action = audit.Action
 orders_any = right_required("orders_full", "orders_anonymized")
@@ -85,8 +90,10 @@ def clients(request):
     q = request.GET.get("q", "").strip()
     kind = request.GET.get("kind", "")
     archived = request.GET.get("archived") == "1"
-    qs = Client.objects.filter(is_archived=archived).annotate(
-        orders_count=Count("orders", distinct=True), last_order=Max("orders__created_at")
+    qs = (
+        Client.objects.filter(is_archived=archived)
+        .prefetch_related("contacts")
+        .annotate(orders_count=Count("orders", distinct=True), last_order=Max("orders__created_at"))
     )
     if q:
         qs = qs.filter(
@@ -247,10 +254,11 @@ def document_delete(request, pk):
     return redirect(_back("client_detail", client.pk, tab="docs"))
 
 
-def _download(field):
+def _download(field, filename=None):
     if not field or not field.storage.exists(field.name):
         raise Http404
-    return FileResponse(field.open("rb"), as_attachment=True, filename=os.path.basename(field.name))
+    name = filename or os.path.basename(field.name)
+    return FileResponse(field.open("rb"), as_attachment=True, filename=name)
 
 
 # --- Заказы ------------------------------------------------------------------------------------
@@ -263,20 +271,35 @@ def orders(request):
     status = request.GET.get("status", "")
     mine = request.GET.get("mine") == "1"
     show_closed = request.GET.get("closed") == "1"
-    qs = Order.objects.select_related("client", "status", "responsible").prefetch_related(
-        "payments", "cost_lines", "checklist"
-    )
+    qs = Order.objects.select_related("status", "responsible")
+    if full:
+        qs = qs.select_related("client").prefetch_related("payments")
     if q:
         cond = Q(number__icontains=q) | Q(title__icontains=q)
-        if full:  # оператор не ищет по данным клиента
-            cond |= Q(client__name__icontains=q)
+        if full:  # имена файлов тоже могут содержать данные клиента
+            attachments = OrderFile.objects.filter(
+                Q(title__icontains=q) | Q(original_name__icontains=q) | Q(file__icontains=q)
+            )
+            runs = PrintStockRun.objects.filter(
+                Q(filename__icontains=q) | Q(source_name__icontains=q) | Q(source_title__icontains=q),
+                order_item__isnull=False,
+            ).exclude(state=PrintStockRun.State.VOID)
+            cond |= (
+                Q(client__name__icontains=q)
+                | Q(pk__in=attachments.values("order_id"))
+                | Q(pk__in=runs.values("order_item__order_id"))
+            )
+            qs = qs.prefetch_related(Prefetch("files", queryset=attachments, to_attr="matched_files"))
         qs = qs.filter(cond)
-    if status.isdigit():
-        qs = qs.filter(status_id=int(status))
-    elif not show_closed:
-        qs = qs.filter(status__is_final=False)
     if mine:
         qs = qs.filter(responsible=request.user)
+    closed_matches = 0
+    if status.isdecimal() and len(status) <= 19:
+        qs = qs.filter(status_id=int(status))
+    elif not show_closed:
+        if q:
+            closed_matches = qs.filter(status__is_final=True).count()
+        qs = qs.filter(status__is_final=False)
     page = Paginator(qs, 50).get_page(request.GET.get("page"))
     return render(
         request,
@@ -287,47 +310,169 @@ def orders(request):
             "status": status,
             "mine": mine,
             "show_closed": show_closed,
+            "closed_matches": closed_matches,
             "statuses": OrderStatus.objects.all(),
             "full": full,
         },
     )
 
 
+def _copy_items(source, order, user, cleanup):
+    """Берём именно выбранную версию, даже если позже загружены другие."""
+    copies = {}
+    for item in source.items.all():
+        attachment = item.print_file
+        if attachment and attachment.pk not in copies:
+            copy = OrderFile(
+                order=order,
+                title=attachment.title,
+                version=attachment.version,
+                original_name=attachment.filename,
+                comment=attachment.comment,
+                uploaded_by=user,
+            )
+            with attachment.file.open("rb") as handle:
+                copy.file.save(attachment.filename, handle, save=False)
+            cleanup.callback(copy.file.delete, save=False)
+            copy.save()
+            copies[attachment.pk] = copy
+        OrderItem.objects.create(
+            order=order,
+            name=item.name,
+            quantity=item.quantity,
+            material=item.material,
+            color=item.color,
+            unit_price=item.unit_price,
+            unit_time_min=item.unit_time_min,
+            unit_weight_g=item.unit_weight_g,
+            plastic=item.plastic if item.plastic and not item.plastic.is_archived else None,
+            print_file=copies.get(item.print_file_id),
+        )
+
+
+def _save_order(request, saved, creating, source):
+    # Откат транзакции БД сам по себе не удалит уже созданные копии из хранилища.
+    with ExitStack() as cleanup:
+        with transaction.atomic():
+            saved.save()
+            if creating:
+                OrderChecklistItem.objects.bulk_create(
+                    OrderChecklistItem(order=saved, title=stage.name) for stage in WorkStage.objects.all()
+                )
+                details = {"client": saved.client.name}
+                text = f"Заказ создан, статус «{saved.status}»."
+                if source:
+                    _copy_items(source, saved, request.user, cleanup)
+                    details["repeat_of"] = source.number
+                    text += f" Повтор заказа {source.number}."
+                audit.log(request, Action.ORDER_CREATE, target=saved.number, **details)
+            else:
+                audit.log(request, Action.ORDER_UPDATE, target=saved.number, price=str(saved.price))
+                text = "Параметры заказа изменены."
+            _event(saved, request.user, OrderEvent.Kind.SYSTEM, text)
+        cleanup.pop_all()
+
+
+def _repeat_preview(pk):
+    runs = PrintStockRun.objects.exclude(state=PrintStockRun.State.VOID).order_by("-started_at", "-pk")
+    items = OrderItem.objects.select_related("plastic", "print_file").prefetch_related(
+        Prefetch("stock_runs", queryset=runs, to_attr="previous_runs")
+    )
+    source = get_object_or_404(
+        Order.objects.select_related("client").prefetch_related(
+            Prefetch("items", queryset=items), "cost_lines"
+        ),
+        pk=pk,
+    )
+    unavailable = False
+    snapshot = []
+    source.print_material_cost = 0
+    for item in source.items.all():
+        source.print_material_cost += sum(r.material_cost for r in item.previous_runs)
+        item.last_run = next(iter(item.previous_runs), None)
+        item.confirmed = next((r for r in item.previous_runs if r.source_version), None)
+        if item.print_file:
+            field = item.print_file.file
+            try:
+                item.file_missing = not field or not field.storage.exists(field.name)
+            except OSError:
+                item.file_missing = True
+            unavailable |= item.file_missing
+        snapshot.append(
+            (model_to_dict(item), item.last_run and item.last_run.pk, item.confirmed and item.confirmed.pk)
+        )
+    # Подтверждение относится к просмотренному составу, включая привязки к версиям файлов.
+    preview = (
+        source.pk,
+        source.client_id,
+        source.price,
+        source.cost_total,
+        source.print_material_cost,
+        snapshot,
+    )
+    token = signing.Signer(salt="crm.repeat").signature(repr(preview))
+    return source, token, unavailable
+
+
 @orders_full
 def order_edit(request, pk=None):
     order = get_object_or_404(Order, pk=pk) if pk else None
     initial = {}
-    if not order and request.GET.get("client", "").isdigit():
+    source = None
+    token = ""
+    unavailable = False
+    if not order and "repeat" in request.GET:
+        repeat = request.GET["repeat"]
+        if not repeat.isdecimal() or len(repeat) > 18:
+            raise Http404
+        source, token, unavailable = _repeat_preview(int(repeat))
+        initial = model_to_dict(
+            source, fields=("client", "contact", "title", "description", "price", "tax_percent")
+        )
+    elif not order and request.GET.get("client", "").isdecimal():
         initial["client"] = int(request.GET["client"])
-    form = OrderForm(request.POST or None, instance=order, initial=initial)
-    if request.method == "POST" and form.is_valid():
+    form = OrderForm(request.POST if request.method == "POST" else None, instance=order, initial=initial)
+    if source:
+        form.fields["client"].disabled = True
+        form.fields["contact"].queryset = source.client.contacts.select_related("client")
+        if request.method == "POST" and request.POST.get("confirm_repeat") != token:
+            form.add_error(None, "Состав заказа изменился. Проверьте изделия и подтвердите повтор ещё раз.")
+    if request.method == "POST" and form.is_valid() and not unavailable:
         saved = form.save(commit=False)
         if not order:
             saved.status = OrderStatus.first()
             saved.created_by = request.user
-        with transaction.atomic():
-            saved.save()
-            if not order:  # этапы копируются из общего списка; позже список меняется только для новых заказов
-                OrderChecklistItem.objects.bulk_create(
-                    OrderChecklistItem(order=saved, title=stage.name) for stage in WorkStage.objects.all()
-                )
-        if order:
-            audit.log(request, Action.ORDER_UPDATE, target=saved.number, price=str(saved.price))
-            _event(saved, request.user, OrderEvent.Kind.SYSTEM, "Параметры заказа изменены.")
+        try:
+            _save_order(request, saved, not order, source)
+        except OSError:
+            form.add_error(None, "Не удалось скопировать файлы. Заказ не создан. Проверьте доступ к файлам.")
         else:
-            audit.log(request, Action.ORDER_CREATE, target=saved.number, client=saved.client.name)
-            _event(saved, request.user, OrderEvent.Kind.SYSTEM, f"Заказ создан, статус «{saved.status}».")
-        messages.success(request, f"Заказ {saved.number} сохранён.")
-        return redirect("order_detail", pk=saved.pk)
-    return render(request, "core/order_form.html", {"form": form, "order": order})
+            messages.success(request, f"Заказ {saved.number} сохранён.")
+            return redirect("order_detail", pk=saved.pk)
+    return render(
+        request,
+        "core/order_form.html",
+        {"form": form, "order": order, "source": source, "repeat_token": token, "unavailable": unavailable},
+    )
 
 
 @orders_any
 def order_detail(request, pk):
     full = has_right(request.user, "orders_full")
+    items = OrderItem.objects.select_related("plastic", "print_file")
+    if full:
+        runs = PrintStockRun.objects.exclude(state=PrintStockRun.State.VOID).select_related(
+            "printer", "job", "source_file"
+        )
+        items = items.prefetch_related(Prefetch("stock_runs", queryset=runs))
     order = get_object_or_404(
         Order.objects.select_related("client", "contact", "status", "responsible").prefetch_related(
-            "items", "payments__created_by", "cost_lines", "checklist", "files", "events__user"
+            Prefetch("items", queryset=items),
+            "payments__created_by",
+            "cost_lines",
+            "checklist",
+            "files",
+            "events__user",
         ),
         pk=pk,
     )
@@ -447,7 +592,11 @@ def item_edit(request, order_pk=None, pk=None):
 def item_delete(request, pk):
     item = get_object_or_404(OrderItem.objects.select_related("order"), pk=pk)
     order, name = item.order, item.name
-    item.delete()
+    try:
+        item.delete()
+    except ProtectedError:
+        messages.error(request, "Нельзя удалить изделие, связанное с печатью или настройкой принтера.")
+        return redirect(_order_back(order.pk, "items"))
     audit.log(request, Action.ORDER_ITEM, target=order.number, item=name, deleted=True)
     messages.success(request, f"Изделие «{name}» удалено.")
     return redirect(_order_back(order.pk, "items"))
@@ -455,19 +604,22 @@ def item_delete(request, pk):
 
 @orders_any
 @require_POST
+@transaction.atomic
 def item_printed(request, pk):
     """Отметка прогресса печати: оператор видит изделия без цен, но отмечает напечатанное."""
-    item = get_object_or_404(OrderItem.objects.select_related("order"), pk=pk)
+    item = get_object_or_404(OrderItem.objects.select_for_update(), pk=pk)
+    if request.POST.get("expected_printed", str(item.printed)) != str(item.printed):
+        messages.error(request, "Количество уже изменилось. Проверьте текущее значение и повторите ввод.")
+        return redirect(_order_back(item.order_id, "items"))
     try:
         printed = int(request.POST.get("printed", ""))
     except ValueError:
         messages.error(request, "Укажите число напечатанных изделий.")
     else:
-        with transaction.atomic():
-            delta = max(0, min(printed, item.quantity)) - item.printed
-            item.printed += delta
-            item.save(update_fields=["printed"])
-            _write_off_plastic(request, item, delta)
+        delta = max(0, min(printed, item.quantity)) - item.printed
+        item.printed += delta
+        item.save(update_fields=["printed"])
+        _write_off_plastic(request, item, delta)
         audit.log(request, Action.ORDER_ITEM, target=item.order.number, item=item.name, printed=item.printed)
     return redirect(_order_back(item.order_id, "items"))
 
@@ -478,11 +630,13 @@ def _write_off_plastic(request, item, delta):
     Резерв пересчитывается сам: он считается по ещё не напечатанной части. Если единица позиции
     не вес (катушки, штуки), граммы не пересчитать — тогда остаток правят вручную.
     """
-    if item.stock_runs.exists() or (item.plastic_id and item.plastic.spools.exists()):
+    if not delta or not item.plastic_id or not item.unit_weight_g:
+        return
+    if item.stock_runs.exists() or item.plastic.spools.exists():
         # Расход уже привязан к печати. Изменение количества изделий не списывает его второй раз.
         return
-    stock = item.plastic
-    if not delta or stock is None or not item.unit_weight_g or stock.grams_per_unit is None:
+    stock = StockItem.objects.select_for_update().get(pk=item.plastic_id)
+    if stock.grams_per_unit is None:
         return
     grams = item.unit_weight_g * delta
     change = (grams / stock.grams_per_unit).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
@@ -634,6 +788,7 @@ def file_add(request, pk):
     if request.method == "POST" and form.is_valid():
         f = form.save(commit=False)
         f.order, f.uploaded_by = order, request.user
+        f.original_name = f.file.name
         last = order.files.filter(title=f.title).aggregate(m=Max("version"))["m"] or 0
         f.version = last + 1
         f.save()
@@ -653,7 +808,8 @@ def file_add(request, pk):
 
 @orders_any
 def file_download(request, pk):
-    return _download(get_object_or_404(OrderFile, pk=pk).file)
+    attachment = get_object_or_404(OrderFile, pk=pk)
+    return _download(attachment.file, attachment.filename)
 
 
 @orders_full

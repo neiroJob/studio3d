@@ -1,0 +1,33 @@
+<div class="tbl-wrap">
+  <table class="stock-table stock-movements">
+    <thead><tr>
+      <th>Дата{% if not item %} / автор{% endif %}</th><th>Операция</th>
+      {% if not item %}<th>Позиция</th>{% endif %}<th class="num">Изменение</th>
+      <th>Основание{% if item %} / автор{% endif %}</th>
+    </tr></thead>
+    <tbody>
+    {% for m in movements %}
+      <tr>
+        <td>
+          {{ m.created_at|date:"d.m.Y H:i" }}
+          {% if not item %}<div class="stock-meta">{{ m.created_by|default:"Автоматически" }}</div>{% endif %}
+        </td>
+        <td data-label="Операция">{{ m.get_kind_display }} #{{ m.pk }}</td>
+        {% if not item %}
+          <td class="stock-wide" data-label="Позиция">
+            <a href="{% url 'stock_item_detail' m.item_id %}">{{ m.item.name }}</a>
+            {% if m.spool %}<div class="stock-meta">{{ m.spool.code }}</div>{% endif %}
+          </td>
+        {% endif %}
+        <td class="num stock-change" data-label="Изменение"><strong>{{ m.quantity }} {{ m.unit }}</strong></td>
+        <td class="stock-wide" data-label="Основание{% if item %} / автор{% endif %}">
+          {{ m.reason }}
+          {% if item %}<div class="stock-meta">{{ m.created_by|default:"Автоматически" }}</div>{% endif %}
+        </td>
+      </tr>
+    {% empty %}
+      <tr><td class="stock-empty" colspan="{% if item %}4{% else %}5{% endif %}">{% if item %}Операций пока нет.{% else %}Документов пока нет.{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
