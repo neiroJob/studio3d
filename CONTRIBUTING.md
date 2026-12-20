@@ -49,6 +49,9 @@ Demo data for exploring the UI on a test database: `python manage.py demo_data -
 - `CHANGELOG.md` has an entry under "Не выпущено / Unreleased".
 - UI changes: screenshots in the PR; if README screenshots change, regenerate them with `tools/screenshots.py`
   on demo data.
+- UI QA is separate from CI: an independent agent in a fresh context, without implementation history or
+  authorship, checks the actual user entry URL in Chrome at desktop and mobile widths, captures screenshots,
+  and records the live build or asset fingerprints against the branch. Mark any inaccessible live checks as unverified.
 - Line endings are LF (`.gitattributes` enforces it).
 - Commit messages are short and in Russian or English.
 
@@ -93,4 +96,7 @@ Be respectful. See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 - Тесты и `ruff` проходят, у нового поведения есть тесты.
 - В `CHANGELOG.md` есть запись в разделе «Не выпущено».
 - Для изменений интерфейса — скриншоты в PR.
+- UI QA отдельно от CI: независимый агент без истории реализации и сведений об авторстве проверяет фактический
+  вход пользователя в Chrome на широком и мобильном экране, делает скриншоты и сопоставляет версию сервера
+  или отпечатки ресурсов с веткой. Недоступные проверки отмечаются отдельно.
 - Окончания строк LF.

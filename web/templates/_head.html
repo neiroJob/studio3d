@@ -1,18 +1,18 @@
-{% load static %}<meta charset="utf-8">
+{% load studio_static %}<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <script>try{var t=localStorage.getItem("theme");if(t&&t!=="auto")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
-<link rel="stylesheet" href="{% static 'css/app.css' %}">
+<link rel="stylesheet" href="{% studio_static 'css/app.css' %}">
 {% if section == "stock" %}
-<link rel="stylesheet" href="{% static 'css/stock.css' %}">
-<script src="{% static 'js/stock.js' %}" defer></script>
+<link rel="stylesheet" href="{% studio_static 'css/stock.css' %}">
+<script src="{% studio_static 'js/stock.js' %}" defer></script>
 {% elif section == "orders" or section == "clients" %}
-<link rel="stylesheet" href="{% static 'css/crm.css' %}">
-<script src="{% static 'js/crm.js' %}" defer></script>
+<link rel="stylesheet" href="{% studio_static 'css/crm.css' %}">
+<script src="{% studio_static 'js/crm.js' %}" defer></script>
 {% endif %}
-<script src="{% static 'vendor/htmx-2.0.4.min.js' %}" defer></script>
-<script src="{% static 'vendor/alpine-3.14.9.min.js' %}" defer></script>
-<script src="{% static 'js/app.js' %}" defer></script>
+<script src="{% studio_static 'vendor/htmx-2.0.4.min.js' %}" defer></script>
+<script src="{% studio_static 'vendor/alpine-3.14.9.min.js' %}" defer></script>
+<script src="{% studio_static 'js/app.js' %}" defer></script>
 {% if section == "printers" %}
-<link rel="stylesheet" href="{% static 'css/printer-ux.css' %}">
-<script src="{% static 'js/printer-ux.js' %}" defer></script>
+<link rel="stylesheet" href="{% studio_static 'css/printer-ux.css' %}">
+<script src="{% studio_static 'js/printer-ux.js' %}" defer></script>
 {% endif %}

@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% load printers_tags static %}
+{% extends "base.html" %}{% load printers_tags studio_static %}
 {% block title %}Обслуживание · {{ printer.name }}{% endblock %}
 {% block heading %}Обслуживание · {{ printer.name }}{% endblock %}
 {% block content %}
@@ -26,7 +26,7 @@
     </form>
     {{ work_catalog|json_script:"maintenance-actions" }}
     {{ work_stock|json_script:"maintenance-stock" }}
-    <script src="{% static 'js/maintenance.js' %}" defer></script>
+    <script src="{% studio_static 'js/maintenance.js' %}" defer></script>
   </details>
   {% endif %}
   <div class="panel">
